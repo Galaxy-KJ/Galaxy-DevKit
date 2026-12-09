@@ -29,7 +29,7 @@ describe('FunctionSignatureBuilder.hashSignature', () => {
     }
   });
 
-  it('uses SHA-256 for buildSignatureHash and buildEventSignature without 8-char repetition', () => {
+  it('uses SHA-256 for buildSignatureHash and createEventSignature without 8-char repetition', () => {
     const fnHash = FunctionSignatureBuilder.buildSignatureHash('transfer', [
       'address',
       'address',
@@ -42,15 +42,16 @@ describe('FunctionSignatureBuilder.hashSignature', () => {
     expect(fnHash).toHaveLength(64);
     expect(fnHash.slice(0, 8).repeat(8)).not.toBe(fnHash);
 
-    const evt = FunctionSignatureBuilder.buildEventSignature(
+    const evt = FunctionSignatureBuilder.createEventSignature(
+      'topics',
       ['symbol', 'address'],
-      'i128'
+      ['i128']
     );
     expect(evt.topicHash).toBe(
       createHash('sha256').update('topics(symbol, address)', 'utf8').digest('hex')
     );
     expect(evt.dataHash).toBe(
-      createHash('sha256').update('data(i128)', 'utf8').digest('hex')
+      createHash('sha256').update('topics_data(i128)', 'utf8').digest('hex')
     );
   });
 });
