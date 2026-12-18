@@ -1670,7 +1670,7 @@ TODO: I can add TSDoc/JSDoc comments to the biometric files listed above to rais
 
 ## SDK-only REST facade (#487)
 
-`packages/sdk/typescript/src/client.ts` exposes `GalaxyClient`, `BlendClient`, `SoroswapClient` and `AggregatorClient`. The root entry uses native fetch, no server or database imports. `HttpClient` centralizes API-key headers, cancellation, timeouts and typed errors. Methods forward only documented public input fields; never send private keys.
+`packages/sdk/typescript/src/client.ts` exposes `GalaxyClient`, `BlendClient`, `SoroswapClient` and `AggregatorClient`. The root entry uses native fetch, no server or database imports. `HttpClient` centralizes API-key headers, cancellation, timeouts, retries and typed errors. Retries (#550) cover GET on network errors, timeouts, 408, 429 and 5xx with full-jitter backoff and `Retry-After`; a POST is retried only when the caller passes `idempotencyKey`. Never make a mutation retryable without an idempotency key. Methods forward only documented public input fields; never send private keys.
 
 The backend currently selects testnet. Wallets, oracles and automation expose `{ available: false, reason }`, not speculative HTTP methods. Mainnet is rejected. Wire types in `src/types.ts` are hand-maintained because no OpenAPI spec is checked in. JSON dates remain strings; transaction `hash` currently contains unsigned XDR, not a submitted transaction hash. Preserve these distinctions when extending the SDK.
 
