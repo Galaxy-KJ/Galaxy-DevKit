@@ -90,7 +90,7 @@ describe('GalaxyClient REST facade', () => {
   });
 
   test.each([429, 500])('non-JSON HTTP %d error retains status', async status => {
-    const { client, fetcher } = setup();
+    const { client, fetcher } = setup({ retry: { maxRetries: 0 } });
     fetcher.mockResolvedValue(new Response('<html>unavailable</html>', { status }));
     await expect(client.defi.soroswap.getQuote(quote)).rejects.toBeInstanceOf(GalaxyApiError);
   });
@@ -99,10 +99,11 @@ describe('GalaxyClient REST facade', () => {
     const { client, fetcher } = setup();
     fetcher.mockResolvedValue(new Response('not json'));
     await expect(client.defi.soroswap.getQuote(quote)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  test('network errors propagate without retry', async () => {
-    const { client, fetcher } = setup();
+  test('network errors propagate when retries are off', async () => {
+    const { client, fetcher } = setup({ retry: { maxRetries: 0 } });
     const error = new TypeError('network unavailable');
     fetcher.mockRejectedValue(error);
     await expect(client.defi.soroswap.getQuote(quote)).rejects.toBe(error);
@@ -110,7 +111,7 @@ describe('GalaxyClient REST facade', () => {
   });
 
   test('timeout aborts fetch and cleans up', async () => {
-    const { client, fetcher } = setup({ timeoutMs: 5 });
+    const { client, fetcher } = setup({ timeoutMs: 5, retry: { maxRetries: 0 } });
     fetcher.mockImplementation((_url, { signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason))));
     await expect(client.defi.soroswap.getQuote(quote)).rejects.toBeInstanceOf(GalaxyTransportError);
     expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
@@ -134,6 +135,9 @@ describe('GalaxyClient REST facade', () => {
     for (const timeoutMs of [0, -1, NaN, Infinity, 2 ** 32]) expect(() => setup({ timeoutMs })).toThrow(TypeError);
     expect(() => setup({ apiKey: '\r\nBad: key' })).toThrow(TypeError);
     expect(() => setup({ network: 'mainnet' })).toThrow(/Only testnet/);
+    for (const retry of [{ maxRetries: -1 }, { maxRetries: 1.5 }, { baseDelayMs: -1 }, { maxDelayMs: 2 ** 32 }, { baseDelayMs: NaN }]) {
+      expect(() => setup({ retry })).toThrow(/^retry\./);
+    }
     const { client, fetcher } = setup();
     expect(() => client.defi.blend.getPosition('../wallets')).toThrow(TypeError);
     expect(() => client.defi.aggregator.getQuote({ ...quote, splits: [-1, 2] })).toThrow(TypeError);

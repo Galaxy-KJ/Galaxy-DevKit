@@ -1,3 +1,10 @@
+## Unreleased - Retries for transient errors (#550)
+
+- Retry GET requests on network errors, timeouts, 408, 429 and 5xx, with exponential backoff and full jitter (`retry.maxRetries` 2, `retry.baseDelayMs` 500, `retry.maxDelayMs` 10000 by default).
+- Retry POST requests only when the caller passes `idempotencyKey`, sent as the `Idempotency-Key` header.
+- Honor `Retry-After` (seconds or HTTP date), capped at `maxDelayMs`, and expose it as `GalaxyApiError.retryAfterMs`.
+- A caller's `AbortSignal` also cancels a pending backoff. `timeoutMs` now applies to each attempt.
+
 ## Unreleased - SDK-only REST facade (#487)
 
 - Add GalaxyClient for mounted Blend, Soroswap and aggregator endpoints, API-key authentication, cancellation and typed errors.
