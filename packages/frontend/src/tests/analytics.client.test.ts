@@ -3,7 +3,6 @@ import {
   buildSoroswapRow,
   totalValue,
   allocation,
-  simulatedCostBasisPnl,
 } from '../services/analytics.client';
 
 describe('buildBlendRow', () => {
@@ -69,18 +68,5 @@ describe('aggregation', () => {
       { label: 'Blend', value: 100 },
       { label: 'Soroswap', value: 50 },
     ]);
-  });
-});
-
-describe('simulatedCostBasisPnl', () => {
-  it('derives a simulated cost basis and pnl from the current value', () => {
-    const result = simulatedCostBasisPnl(110, 0.9);
-    expect(result.costBasis).toBeCloseTo(99);
-    expect(result.pnl).toBeCloseTo(11);
-    expect(result.percent).toBeCloseTo(11.11, 1);
-  });
-
-  it('avoids dividing by zero when the current value is zero', () => {
-    expect(simulatedCostBasisPnl(0).percent).toBe(0);
   });
 });

@@ -26,12 +26,6 @@ export interface AllocationEntry {
   value: number;
 }
 
-export interface SimulatedPnl {
-  costBasis: number;
-  pnl: number;
-  percent: number;
-}
-
 function num(value?: string): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -73,14 +67,4 @@ export function allocation(rows: PositionRow[]): AllocationEntry[] {
     byProtocol.set(row.protocol, (byProtocol.get(row.protocol) ?? 0) + row.value);
   });
   return [...byProtocol.entries()].map(([label, value]) => ({ label, value }));
-}
-
-export function simulatedCostBasisPnl(currentValue: number, factor = 0.9): SimulatedPnl {
-  const costBasis = currentValue * factor;
-  const pnl = currentValue - costBasis;
-  return {
-    costBasis,
-    pnl,
-    percent: costBasis !== 0 ? (pnl / costBasis) * 100 : 0,
-  };
 }

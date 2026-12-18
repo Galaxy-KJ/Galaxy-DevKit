@@ -610,6 +610,22 @@ h1 {
   font-size: 1.3rem;
 }
 
+/* Tooltip affordance for KPI tiles whose value needs an explanation. */
+.analytics-kpi-hint {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--ana-border);
+  color: var(--ana-ink-soft);
+  font-size: 0.68rem;
+  font-weight: 800;
+  cursor: help;
+}
+
 .analytics-tone--green { color: var(--ana-green-fg); }
 .analytics-tone--red { color: var(--ana-red-fg); }
 .analytics-tone--yellow { color: var(--ana-yellow-fg); }
