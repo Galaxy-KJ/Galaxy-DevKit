@@ -150,12 +150,27 @@ Create or import a wallet for your project
 ? What would you like to do? Create New Wallet
 ? Enter a name for this wallet: my-wallet
 ? Which network? Testnet
-? Create a backup of this wallet? Yes
-? Choose backup format: Encrypted JSON
+? Encrypt the secret key with a password? (recommended) Yes
+? Enter a password to encrypt the wallet: ********
+? Confirm password: ********
 ? Set as active wallet for this session? Yes
 
+Wallet "my-wallet" created:
+  Public Key: GC3J...
+  Network: testnet
+  Encrypted: yes
+  Saved to: ~/.galaxy/wallets/my-wallet.json
+  Active wallet for this session: yes
+Back up your wallets with: galaxy wallet backup create
 ✓ Workflow completed successfully!
 ```
+
+`setup-wallet` saves the wallet the same way as `galaxy wallet create` (or
+`galaxy wallet import` for an existing secret key), so `galaxy wallet list`
+shows it. It becomes the session's active wallet only after it has been saved.
+As with `wallet create`, `GALAXY_WALLET_PASSWORD` supplies the encryption
+password without a prompt. Choosing **Connect Ledger** saves nothing and points
+to `galaxy wallet ledger connect`, because Ledger keys stay on the device.
 
 ## Built-in Commands
 

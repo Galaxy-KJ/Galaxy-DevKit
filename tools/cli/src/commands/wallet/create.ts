@@ -2,8 +2,8 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import ora from 'ora';
 import inquirer from 'inquirer';
-import { Keypair } from '@stellar/stellar-sdk';
 import { walletStorage } from '../../utils/wallet-storage.js';
+import { saveNewWallet, validateWalletPassword } from '../../utils/wallet-creation.js';
 
 export const createWalletCommand = new Command('create')
     .description('Create a new wallet and display public key')
@@ -21,12 +21,7 @@ export const createWalletCommand = new Command('create')
                 throw new Error('Choose either --mainnet or --testnet, not both');
             }
 
-            // 1. Generate Keypair
-            const pair = Keypair.random();
-            const secret = pair.secret();
-            const publicKey = pair.publicKey();
-
-            // 2. Determine wallet name
+            // 1. Determine wallet name
             let walletName = options.name;
             if (!walletName) {
                 if (options.json) {
@@ -47,7 +42,7 @@ export const createWalletCommand = new Command('create')
                 spinner.start('Creating new wallet...');
             }
 
-            // 3. Check if wallet already exists
+            // 2. Check if wallet already exists
             if (await walletStorage.walletExists(walletName)) {
                 if (options.json) {
                     console.log(JSON.stringify({ error: `Wallet '${walletName}' already exists` }));
@@ -57,15 +52,9 @@ export const createWalletCommand = new Command('create')
                 process.exit(1);
             }
 
-            // 4. Save wallet
-            const walletData = {
-                publicKey,
-                secretKey: secret,
-                network: (options.mainnet ? 'mainnet' : 'testnet') as 'mainnet' | 'testnet',
-                createdAt: new Date().toISOString()
-            };
+            const network = options.mainnet ? 'mainnet' : 'testnet';
 
-            // 5. Optional encryption
+            // 3. Optional encryption password
             let encryptionPassword: string | undefined;
             if (options.encrypt) {
                 encryptionPassword = options.password || process.env.GALAXY_WALLET_PASSWORD;
@@ -83,7 +72,7 @@ export const createWalletCommand = new Command('create')
                             name: 'password',
                             message: 'Enter a password to encrypt the wallet:',
                             mask: '*',
-                            validate: (input: string) => input.length >= 8 ? true : 'Password must be at least 8 characters'
+                            validate: validateWalletPassword
                         },
                         {
                             type: 'password',
@@ -99,34 +88,34 @@ export const createWalletCommand = new Command('create')
                     encryptionPassword = answers.password;
                     spinner.start('Creating new wallet...');
                 }
-                await walletStorage.saveWalletEncrypted(walletName, walletData, encryptionPassword!);
-            } else {
-                await walletStorage.saveWallet(walletName, walletData);
             }
+
+            // 4. Generate the keypair and save the wallet
+            const wallet = await saveNewWallet({ name: walletName, network, password: encryptionPassword });
 
             if (options.json) {
                 console.log(JSON.stringify({
                     success: true,
-                    name: walletName,
-                    publicKey,
-                    network: walletData.network,
-                    createdAt: walletData.createdAt,
-                    encrypted: !!options.encrypt,
-                    path: walletStorage.getWalletPath(walletName)
+                    name: wallet.name,
+                    publicKey: wallet.publicKey,
+                    network: wallet.network,
+                    createdAt: wallet.createdAt,
+                    encrypted: wallet.encrypted,
+                    path: wallet.path
                 }, null, 2));
             } else {
                 spinner.succeed(chalk.green(`Wallet '${walletName}' created successfully!`));
                 console.log(chalk.blue('\n🔑 Wallet Details:'));
                 console.log(chalk.gray(`  Name: ${walletName}`));
-                console.log(chalk.gray(`  Public Key: ${publicKey}`));
-                console.log(chalk.gray(`  Network: ${walletData.network}`));
-                console.log(chalk.gray(`  Encrypted: ${options.encrypt ? 'yes' : 'no'}`));
-                if (options.encrypt) {
+                console.log(chalk.gray(`  Public Key: ${wallet.publicKey}`));
+                console.log(chalk.gray(`  Network: ${wallet.network}`));
+                console.log(chalk.gray(`  Encrypted: ${wallet.encrypted ? 'yes' : 'no'}`));
+                if (wallet.encrypted) {
                     console.log(chalk.yellow('\n⚠️  Keep the password safe; it cannot be recovered.'));
                 } else {
                     console.log(chalk.yellow('\n⚠️  The secret key is stored as plaintext.'));
                 }
-                console.log(chalk.gray(`  Saved to: ${walletStorage.getWalletPath(walletName)}`));
+                console.log(chalk.gray(`  Saved to: ${wallet.path}`));
             }
 
         } catch (error) {
