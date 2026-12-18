@@ -9,6 +9,8 @@
 
 mod strategy;
 
+mod events;
+
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short, vec, Address, Env, Map, Symbol, Vec,
 };
@@ -85,6 +87,7 @@ impl YieldVaultContract {
         storage.set(&TOTAL_ASSETS, &0u64);
         storage.set(&LAST_HARVEST, &env.ledger().timestamp());
         storage.extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::init(&env, &admin, &asset);
     }
 
     // -----------------------------------------------------------------------
@@ -124,12 +127,13 @@ impl YieldVaultContract {
         let mut balances: Map<Address, u64> =
             storage.get(&BALANCES).unwrap_or(Map::new(&env));
         let current = balances.get(depositor.clone()).unwrap_or(0);
-        balances.set(depositor, current + shares_to_mint);
+        balances.set(depositor.clone(), current + shares_to_mint);
 
         storage.set(&BALANCES, &balances);
         storage.set(&TOTAL_SHARES, &(total_shares + shares_to_mint));
         storage.set(&TOTAL_ASSETS, &(total_assets + amount));
         storage.extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::deposit(&env, &depositor, amount, shares_to_mint);
 
         shares_to_mint
     }
@@ -165,11 +169,12 @@ impl YieldVaultContract {
             .expect("div by zero");
 
         // Update balances
-        balances.set(owner, user_shares - shares);
+        balances.set(owner.clone(), user_shares - shares);
         storage.set(&BALANCES, &balances);
         storage.set(&TOTAL_SHARES, &(total_shares - shares));
         storage.set(&TOTAL_ASSETS, &(total_assets - assets_to_return));
         storage.extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::withdraw(&env, &owner, shares, assets_to_return);
 
         WithdrawResult {
             shares_burned: shares,
@@ -187,9 +192,11 @@ impl YieldVaultContract {
         admin.require_auth();
 
         let total_assets: u64 = storage.get(&TOTAL_ASSETS).unwrap_or(0);
-        storage.set(&TOTAL_ASSETS, &(total_assets + yield_amount));
+        let new_total_assets = total_assets + yield_amount;
+        storage.set(&TOTAL_ASSETS, &new_total_assets);
         storage.set(&LAST_HARVEST, &env.ledger().timestamp());
         storage.extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::harvest(&env, &admin, yield_amount, new_total_assets);
     }
 
     // -----------------------------------------------------------------------
@@ -217,6 +224,7 @@ impl YieldVaultContract {
 
         storage.set(&STRATEGIES, &strategies);
         storage.extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::strategies_set(&env, &admin, &strategies);
     }
 
     /// Return the current strategy allocations.
