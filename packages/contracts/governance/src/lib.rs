@@ -1,5 +1,7 @@
 #![no_std]
 
+mod events;
+
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short, token, Address, Env, Map, String, Symbol,
 };
@@ -12,9 +14,17 @@ const LOCKS: Symbol = symbol_short!("LOCKS");
 const NEXT_ID: Symbol = symbol_short!("NEXT_ID");
 const ADMIN: Symbol = symbol_short!("ADMIN");
 const TOKEN: Symbol = symbol_short!("TOKEN");
-const VOTING_PERIOD: Symbol = symbol_short!("VOTING_PERIOD");
 const QUORUM: Symbol = symbol_short!("QUORUM");
-const ACTIVE_VOTE_COUNT: Symbol = symbol_short!("ACTIVE_VOTE_COUNT"); // Map<Address, u32>
+
+// Storage keys longer than the 9-character `symbol_short!` limit keep their
+// original names via `Symbol::new`, so existing stored data stays readable.
+fn voting_period_key(env: &Env) -> Symbol {
+    Symbol::new(env, "VOTING_PERIOD")
+}
+
+fn active_vote_count_key(env: &Env) -> Symbol {
+    Symbol::new(env, "ACTIVE_VOTE_COUNT")
+}
 
 // ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -122,11 +132,14 @@ impl GovernanceContract {
 
         env.storage().instance().set(&ADMIN, &admin);
         env.storage().instance().set(&TOKEN, &token);
-        env.storage().instance().set(&VOTING_PERIOD, &voting_period);
+        env.storage()
+            .instance()
+            .set(&voting_period_key(&env), &voting_period);
         env.storage().instance().set(&QUORUM, &quorum);
         env.storage()
             .instance()
             .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::init(&env, &admin, &token, voting_period, quorum);
     }
 
     // ── Proposal management ───────────────────────────────────────────────────
@@ -156,13 +169,18 @@ impl GovernanceContract {
         let next_id = id.checked_add(1).expect("proposal ID overflow");
 
         let now = env.ledger().timestamp();
-        let voting_period: u64 = env.storage().instance().get(&VOTING_PERIOD).unwrap();
+        let voting_period: u64 = env
+            .storage()
+            .instance()
+            .get(&voting_period_key(&env))
+            .unwrap();
+        let voting_ends_at = now + voting_period;
         let proposal = Proposal {
             id,
-            proposer,
-            action,
+            proposer: proposer.clone(),
+            action: action.clone(),
             created_at: now,
-            voting_ends_at: now + voting_period,
+            voting_ends_at,
             votes_for: 0,
             votes_against: 0,
             status: ProposalStatus::Active,
@@ -177,6 +195,7 @@ impl GovernanceContract {
         env.storage()
             .instance()
             .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::proposal_created(&env, &proposer, id, &action, now, voting_ends_at);
 
         id
     }
@@ -242,11 +261,16 @@ impl GovernanceContract {
 
         // Track active vote count for this voter.
         let mut active_vote_count: Map<Address, u32> =
-            env.storage().instance().get(&ACTIVE_VOTE_COUNT).unwrap_or(Map::new(&env));
+            env.storage()
+                .instance()
+                .get(&active_vote_count_key(&env))
+                .unwrap_or(Map::new(&env));
         let current_count = active_vote_count.get(voter.clone()).unwrap_or(0);
         let new_count = current_count.checked_add(1).expect("active vote count overflow");
-        active_vote_count.set(voter, new_count);
-        env.storage().instance().set(&ACTIVE_VOTE_COUNT, &active_vote_count);
+        active_vote_count.set(voter.clone(), new_count);
+        env.storage()
+            .instance()
+            .set(&active_vote_count_key(&env), &active_vote_count);
 
         // Accumulate weight.
         if support {
@@ -266,6 +290,7 @@ impl GovernanceContract {
         env.storage()
             .instance()
             .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::vote_cast(&env, &voter, proposal_id, weight, support);
     }
 
     /// Finalise a proposal after its voting period has ended.
@@ -303,6 +328,9 @@ impl GovernanceContract {
             ProposalStatus::Rejected
         };
 
+        let final_status = proposal.status.clone();
+        let votes_for = proposal.votes_for;
+        let votes_against = proposal.votes_against;
         proposals.set(proposal_id, proposal);
         env.storage().instance().set(&PROPOSALS, &proposals);
 
@@ -310,7 +338,10 @@ impl GovernanceContract {
         let all_votes: Map<(Address, u32), VoteRecord> =
             env.storage().instance().get(&VOTES).unwrap_or(Map::new(&env));
         let mut active_vote_count: Map<Address, u32> =
-            env.storage().instance().get(&ACTIVE_VOTE_COUNT).unwrap_or(Map::new(&env));
+            env.storage()
+                .instance()
+                .get(&active_vote_count_key(&env))
+                .unwrap_or(Map::new(&env));
 
         for (voter, vote_proposal_id) in all_votes.keys() {
             if vote_proposal_id == proposal_id {
@@ -321,10 +352,19 @@ impl GovernanceContract {
             }
         }
 
-        env.storage().instance().set(&ACTIVE_VOTE_COUNT, &active_vote_count);
+        env.storage()
+            .instance()
+            .set(&active_vote_count_key(&env), &active_vote_count);
         env.storage()
             .instance()
             .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::proposal_finalized(
+            &env,
+            proposal_id,
+            &final_status,
+            votes_for,
+            votes_against,
+        );
     }
 
     /// Execute a proposal that has `Passed`.
@@ -347,12 +387,15 @@ impl GovernanceContract {
             panic!("proposal must be in Passed status to execute");
         }
 
+        let proposer = proposal.proposer.clone();
+        let action = proposal.action.clone();
         proposal.status = ProposalStatus::Executed;
         proposals.set(proposal_id, proposal);
         env.storage().instance().set(&PROPOSALS, &proposals);
         env.storage()
             .instance()
             .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::proposal_executed(&env, &executor, proposal_id, &proposer, &action);
     }
 
     // ── Token lock management ─────────────────────────────────────────────────
@@ -399,11 +442,12 @@ impl GovernanceContract {
             locked_at: env.ledger().timestamp(),
         };
 
-        locks.set(voter, lock);
+        locks.set(voter.clone(), lock);
         env.storage().instance().set(&LOCKS, &locks);
         env.storage()
             .instance()
             .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::tokens_locked(&env, &voter, amount, new_amount);
     }
 
     /// Unlock and return governance tokens to the voter.
@@ -416,7 +460,10 @@ impl GovernanceContract {
 
         // Check if voter has active votes on non-finalized proposals.
         let active_vote_count: Map<Address, u32> =
-            env.storage().instance().get(&ACTIVE_VOTE_COUNT).unwrap_or(Map::new(&env));
+            env.storage()
+                .instance()
+                .get(&active_vote_count_key(&env))
+                .unwrap_or(Map::new(&env));
         let count = active_vote_count.get(voter.clone()).unwrap_or(0);
 
         if count > 0 {
@@ -439,11 +486,12 @@ impl GovernanceContract {
             &amount,
         );
 
-        locks.remove(voter);
+        locks.remove(voter.clone());
         env.storage().instance().set(&LOCKS, &locks);
         env.storage()
             .instance()
             .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::tokens_unlocked(&env, &voter, amount);
     }
 
     // ── View functions ────────────────────────────────────────────────────────

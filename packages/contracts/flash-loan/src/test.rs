@@ -16,9 +16,55 @@
 
 use super::*;
 use soroban_sdk::{
-    testutils::{storage::Instance as _, Address as _, Ledger},
-    token, Address, Bytes, Env,
+    testutils::{storage::Instance as _, Address as _, Events as _, Ledger},
+    token, Address, Bytes, Env, FromVal, Symbol, Val, Vec,
 };
+
+#[contract]
+pub struct MockReceiver;
+
+#[contractimpl]
+impl MockReceiver {
+    pub fn init(env: Env, pool: Address, token: Address) {
+        env.storage()
+            .instance()
+            .set(&symbol_short!("pool"), &pool);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("token"), &token);
+    }
+
+    pub fn execute(env: Env, token: Address, amount: i128, fee: i128, _data: Bytes) {
+        let pool: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("pool"))
+            .unwrap();
+        token::Client::new(&env, &token).transfer(
+            &env.current_contract_address(),
+            &pool,
+            &(amount + fee),
+        );
+    }
+}
+
+/// Events published by `contract` whose first topic is `name`.
+fn events_named(
+    env: &Env,
+    contract: &Address,
+    name: &str,
+) -> Vec<(Vec<Val>, Val)> {
+    let mut out = Vec::new(env);
+    let expected = Symbol::new(env, name);
+    for (c, topics, data) in env.events().all().iter() {
+        if &c == contract
+            && Symbol::from_val(env, &topics.get(0).unwrap()) == expected
+        {
+            out.push_back((topics, data));
+        }
+    }
+    out
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -284,6 +330,92 @@ fn test_get_pool_info_admin_is_set() {
     let env = Env::default();
     let (_, client, _, _, admin) = setup(&env);
     assert_eq!(client.get_pool_info().admin, admin);
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_initialize_emits_event() {
+    let env = Env::default();
+    let (flash_loan_id, _, token_addr, _, admin) = setup(&env);
+
+    let events = events_named(&env, &flash_loan_id, "init");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(topics.len(), 1);
+    let (event_admin, event_token): (Address, Address) = FromVal::from_val(&env, &data);
+    assert_eq!(event_admin, admin);
+    assert_eq!(event_token, token_addr);
+}
+
+#[test]
+fn test_set_fee_emits_event() {
+    let env = Env::default();
+    let (flash_loan_id, client, _, _, admin) = setup(&env);
+    client.set_fee(&50_i128);
+
+    let events = events_named(&env, &flash_loan_id, "fee_set");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), admin);
+    assert_eq!(i128::from_val(&env, &data), 50);
+}
+
+#[test]
+fn test_deposit_emits_event() {
+    let env = Env::default();
+    let (flash_loan_id, client, _, _, admin) = setup(&env);
+    client.deposit(&admin, &100_000_i128);
+
+    let events = events_named(&env, &flash_loan_id, "deposit");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), admin);
+    let (depositor, amount): (Address, i128) = FromVal::from_val(&env, &data);
+    assert_eq!((depositor, amount), (admin, 100_000));
+}
+
+#[test]
+fn test_withdraw_emits_event() {
+    let env = Env::default();
+    let (flash_loan_id, client, _, _, admin) = setup(&env);
+    client.deposit(&admin, &500_000_i128);
+    client.withdraw(&100_000_i128);
+
+    let events = events_named(&env, &flash_loan_id, "withdraw");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), admin);
+    let (withdrawn_by, amount): (Address, i128) = FromVal::from_val(&env, &data);
+    assert_eq!((withdrawn_by, amount), (admin, 100_000));
+}
+
+#[test]
+fn test_flash_loan_emits_event() {
+    let env = Env::default();
+    let (flash_loan_id, client, token_addr, _, admin) = setup(&env);
+    client.deposit(&admin, &500_000_i128);
+
+    let receiver_id = env.register_contract(None, MockReceiver);
+    let receiver = MockReceiverClient::new(&env, &receiver_id);
+    receiver.init(&flash_loan_id, &token_addr);
+
+    let amount = 1_000_i128;
+    let fee = client.get_fee(&amount);
+    // The receiver needs the fee on top of the loaned amount to repay.
+    token::StellarAssetClient::new(&env, &token_addr).mint(&receiver_id, &fee);
+
+    client.flash_loan(&receiver_id, &token_addr, &amount, &Bytes::new(&env));
+
+    let events = events_named(&env, &flash_loan_id, "loan");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), receiver_id);
+    let (event_receiver, event_amount, event_fee): (Address, i128, i128) =
+        FromVal::from_val(&env, &data);
+    assert_eq!((event_receiver, event_amount, event_fee), (receiver_id, amount, fee));
 }
 
 // ---------------------------------------------------------------------------
