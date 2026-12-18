@@ -14,7 +14,7 @@ import {
   Asset,
   beforeAbsoluteTime,
   beforeRelativeTime,
-} from '@galaxy/core-stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 
 const networkConfig: NetworkConfig = {
   network: 'testnet',

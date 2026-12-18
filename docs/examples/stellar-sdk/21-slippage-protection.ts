@@ -16,7 +16,7 @@ import {
   Horizon,
   Networks,
   HIGH_PRICE_IMPACT_THRESHOLD,
-} from '@galaxy/core-stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 
 const networkConfig: NetworkConfig = {
   network: 'testnet',

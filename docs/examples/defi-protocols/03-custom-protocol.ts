@@ -24,7 +24,7 @@ import {
     ProtocolFactory,
     getProtocolFactory,
     TESTNET_CONFIG
-} from '@galaxy/core-defi-protocols';
+} from '@galaxy-kj/core-defi-protocols';
 
 // ============================================
 // Step 1: Define Your Protocol Class

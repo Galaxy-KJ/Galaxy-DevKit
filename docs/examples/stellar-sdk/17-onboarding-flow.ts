@@ -12,7 +12,7 @@ import {
   MultiOperationTemplate,
   calculateOnboardingCost,
   SponsoredReservesManager,
-} from '@galaxy/core/stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 import { Keypair } from '@stellar/stellar-sdk';
 
 // Network configuration

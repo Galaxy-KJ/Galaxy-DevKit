@@ -24,6 +24,8 @@
     "test:integration": "jest --config packages/integration-tests/jest.config.cjs",
     "test:e2e": "playwright test",
     "test:check-orphans": "node scripts/check-orphaned-tests.mjs",
+    "docs:check-names": "node scripts/check-docs-package-names.mjs",
+    "docs:check-examples": "node scripts/check-docs-examples.mjs",
     "deps:check": "syncpack lint",
     "deps:fix": "syncpack fix",
     "contracts:deploy": "bash scripts/deploy-contracts.sh",

@@ -18,7 +18,7 @@ import {
   calculatePriceImpact,
   wouldImpactPrice,
   calculateSpotPrice,
-} from '@galaxy/core-stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 import BigNumber from 'bignumber.js';
 
 // Network configuration

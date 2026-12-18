@@ -8,8 +8,8 @@
  * - Recovery cancellation
  */
 
-import { SocialRecovery } from '@galaxy/core-wallet/recovery';
-import { Server, Keypair, Networks } from '@stellar/stellar-sdk';
+import { SocialRecovery } from '@galaxy-kj/core-wallet/recovery';
+import { Horizon, Keypair, Networks } from '@stellar/stellar-sdk';
 
 const NETWORK_PASSPHRASE = Networks.TESTNET;
 const HORIZON_URL = 'https://horizon-testnet.stellar.org';
@@ -18,7 +18,7 @@ async function initiateRecovery() {
   console.log('\n🔐 Initiating Wallet Recovery...\n');
 
   // Initialize (in production, load from stored configuration)
-  const server = new Server(HORIZON_URL);
+  const server = new Horizon.Server(HORIZON_URL);
   const encryptionKey = 'your-secure-encryption-key-32-chars-long!!';
 
   // Wallet keys (in production, these would be from your wallet)
@@ -141,7 +141,7 @@ async function cancelRecoveryExample() {
 async function testRecoveryExample() {
   console.log('\n🧪 Example: Testing Recovery (Dry-Run)\n');
 
-  const server = new Server(HORIZON_URL);
+  const server = new Horizon.Server(HORIZON_URL);
   const encryptionKey = 'your-secure-encryption-key-32-chars-long!!';
 
   const guardian1 = Keypair.random();

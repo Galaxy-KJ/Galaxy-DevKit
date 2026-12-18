@@ -604,6 +604,11 @@ For new API endpoints:
 - Include request/response examples
 - Document error codes
 
+### Docs Examples and Package Names
+
+- Import packages by their published `@galaxy-kj/*` names. `npm run docs:check-names` fails on the old `@galaxy/*` scope anywhere in `docs/` or `README.md`.
+- `docs/examples/**/*.ts` must type-check against the workspace packages: run `npm run docs:check-examples`. Both checks run in CI.
+
 ## 🐛 Bug Reports
 
 ### Before Reporting

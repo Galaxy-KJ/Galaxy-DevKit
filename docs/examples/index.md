@@ -16,27 +16,15 @@ Real-world examples and use cases for Galaxy DevKit.
 ## 🚀 Quick Examples
 
 ### Simple Payment App
-```typescript
-import { GalaxySDK } from '@galaxy/sdk-typescript';
-
-const galaxy = new GalaxySDK({
-  apiKey: 'your-api-key',
-  network: 'testnet'
-});
-
-// Create wallet
-const wallet = await galaxy.wallets.create({
-  userId: 'user123'
-});
-
-// Send payment
-const payment = await galaxy.payments.send({
-  from: wallet.publicKey,
-  to: 'destination-address',
-  amount: '10',
-  asset: 'XLM'
-});
+```bash
+# Create a wallet and send a payment with the CLI
+galaxy wallet create --name alice
+galaxy wallet send alice <destination-address> 10 XLM
 ```
+
+The REST SDK (`@galaxy-kj/sdk-typescript`) does not create wallets or send
+payments yet. See the [SDK README](../../packages/sdk/typescript/README.md) for
+the DeFi endpoints it covers.
 
 ### CLI Project Creation
 ```bash
