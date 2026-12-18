@@ -14,7 +14,7 @@ import {
   NetworkConfig,
   Horizon,
   Networks,
-} from '../../../packages/core/stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 
 const networkConfig: NetworkConfig = {
   network: 'testnet',

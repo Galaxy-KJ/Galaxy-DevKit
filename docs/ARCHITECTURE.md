@@ -733,22 +733,26 @@ const errorRecovery: Record<LedgerErrorType, RecoveryStrategy> = {
 **Integration Example**:
 
 ```typescript
-import { LedgerWalletService } from '@galaxy/ledger';
+import {
+  LedgerWallet,
+  LedgerError,
+  LedgerErrorCode,
+  STELLAR_BIP44_PATH,
+  isRecoverableError,
+  getSuggestedAction,
+} from '@galaxy-kj/core-wallet-auth/hardware';
 
-// Initialize Ledger service
-const ledgerService = new LedgerWalletService({
-  network: 'mainnet',
-  transportType: 'webusb'
-});
+// Initialize the Ledger wallet (USB transport)
+const ledger = new LedgerWallet({ transport: 'usb' });
 
 try {
   // Connect to device
-  await ledgerService.connect();
+  await ledger.connect();
 
   // Get public key with device verification
-  const publicKey = await ledgerService.getPublicKey(
-    "m/44'/148'/0'",
-    true // verify on device
+  const publicKey = await ledger.getPublicKey(
+    STELLAR_BIP44_PATH, // "m/44'/148'/0'"
+    true // display on device
   );
 
   // Build transaction
@@ -759,28 +763,29 @@ try {
     asset: 'XLM'
   });
 
-  // Sign transaction on Ledger
-  const signedTx = await ledgerService.signTransaction(
-    "m/44'/148'/0'",
-    transaction
+  // Sign the transaction hash on the Ledger
+  const { signature } = await ledger.signTransaction(
+    transaction.hash(),
+    STELLAR_BIP44_PATH
   );
+  transaction.addSignature(publicKey, signature.toString('base64'));
 
   // Submit to network
-  await submitTransaction(signedTx);
+  await submitTransaction(transaction);
 
 } catch (error) {
-  if (error.type === LedgerErrorType.USER_REJECTED_ON_DEVICE) {
+  if (error instanceof LedgerError && error.code === LedgerErrorCode.USER_REJECTED) {
     console.log('User rejected transaction on device');
-  } else if (error.recoverable) {
+  } else if (error instanceof LedgerError && isRecoverableError(error)) {
     // Retry logic
     await retryWithBackoff(error);
-  } else {
+  } else if (error instanceof LedgerError) {
     // Show user action required
-    showUserError(error.userAction);
+    showUserError(getSuggestedAction(error));
   }
 } finally {
   // Cleanup
-  await ledgerService.disconnect();
+  await ledger.disconnect();
 }
 ```
 
@@ -1147,7 +1152,7 @@ sequenceDiagram
 
 ### Overview
 
-The DeFi protocols package (`@galaxy/core-defi-protocols`) provides a unified integration layer for Stellar DeFi protocols. It uses the **Abstract Factory** pattern combined with **Template Method** pattern to ensure consistent interfaces while allowing protocol-specific implementations.
+The DeFi protocols package (`@galaxy-kj/core-defi-protocols`) provides a unified integration layer for Stellar DeFi protocols. It uses the **Abstract Factory** pattern combined with **Template Method** pattern to ensure consistent interfaces while allowing protocol-specific implementations.
 
 ### Architecture Layers
 
@@ -2629,7 +2634,7 @@ graph TD
 
 ### Overview
 
-The Galaxy CLI (`@galaxy/cli`) provides command-line tools for developers to interact with the Galaxy DevKit ecosystem. It includes commands for project creation, wallet management, DeFi operations, oracle queries, and real-time network monitoring.
+The Galaxy CLI (`@galaxy-kj/cli`) provides command-line tools for developers to interact with the Galaxy DevKit ecosystem. It includes commands for project creation, wallet management, DeFi operations, oracle queries, and real-time network monitoring.
 
 ### CLI Architecture Diagram
 
@@ -2662,8 +2667,8 @@ graph TB
     end
 
     subgraph "External Dependencies"
-        Galaxy[@galaxy/core-defi-protocols]
-        Oracles[@galaxy/core-oracles]
+        Galaxy[@galaxy-kj/core-defi-protocols]
+        Oracles[@galaxy-kj/core-oracles]
         Stellar[@stellar/stellar-sdk]
     end
 

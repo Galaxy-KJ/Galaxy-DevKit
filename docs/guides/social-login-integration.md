@@ -84,8 +84,8 @@ npm install @galaxy-kj/core-wallet
 ## Setting up the providers
 
 ```ts
-import { WebAuthNProvider } from '@galaxy-kj/core-wallet/auth/providers/WebAuthNProvider';
-import { SocialLoginProvider } from '@galaxy-kj/core-wallet/auth/providers/SocialLoginProvider';
+import { WebAuthNProvider } from '@galaxy-kj/core-wallet-auth/providers/WebAuthNProvider';
+import { SocialLoginProvider } from '@galaxy-kj/core-wallet-auth/providers/SocialLoginProvider';
 
 const webAuthnProvider = new WebAuthNProvider({
   rpId: 'yourdomain.com',      // must match window.location.hostname in production
@@ -160,8 +160,8 @@ The example below wires together Supabase Auth (Google OAuth) with `SocialLoginP
 
 ```ts
 import { createClient } from '@supabase/supabase-js';
-import { WebAuthNProvider } from '@galaxy-kj/core-wallet/auth/providers/WebAuthNProvider';
-import { SocialLoginProvider } from '@galaxy-kj/core-wallet/auth/providers/SocialLoginProvider';
+import { WebAuthNProvider } from '@galaxy-kj/core-wallet-auth/providers/WebAuthNProvider';
+import { SocialLoginProvider } from '@galaxy-kj/core-wallet-auth/providers/SocialLoginProvider';
 import { SmartWalletService } from '@galaxy-kj/core-wallet';
 
 const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!);
@@ -296,8 +296,8 @@ const verification = await verifyAuthenticationResponse({
 ## Testing
 
 ```ts
-import { WebAuthNProvider } from '@galaxy-kj/core-wallet/auth/providers/WebAuthNProvider';
-import { SocialLoginProvider } from '@galaxy-kj/core-wallet/auth/providers/SocialLoginProvider';
+import { WebAuthNProvider } from '@galaxy-kj/core-wallet-auth/providers/WebAuthNProvider';
+import { SocialLoginProvider } from '@galaxy-kj/core-wallet-auth/providers/SocialLoginProvider';
 
 // Mock navigator.credentials
 const mockCredential = {

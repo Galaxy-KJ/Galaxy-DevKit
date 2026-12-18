@@ -8,7 +8,7 @@ import {
   ProtocolConfig,
   TESTNET_CONFIG,
   IDefiProtocol
-} from '@galaxy/core-defi-protocols';
+} from '@galaxy-kj/core-defi-protocols';
 
 /**
  * Example 1: Basic protocol setup and initialization

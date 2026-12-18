@@ -87,7 +87,7 @@ Abstraction layer over `@stellar/stellar-sdk` providing simplified interfaces fo
 
 **Creating Claimable Balances:**
 ```typescript
-import { StellarService, Asset, beforeAbsoluteTime, unconditional } from '@galaxy/core-stellar-sdk';
+import { StellarService, Asset, beforeAbsoluteTime, unconditional } from '@galaxy-kj/core-stellar-sdk';
 
 const service = new StellarService(networkConfig);
 
@@ -125,7 +125,7 @@ await service.createClaimableBalance(wallet, {
 
 **Vesting Schedule:**
 ```typescript
-import { createVestingSchedule } from '@galaxy/core-stellar-sdk';
+import { createVestingSchedule } from '@galaxy-kj/core-stellar-sdk';
 
 const operations = createVestingSchedule(sourceAccount, {
   asset: Asset.native(),
@@ -142,7 +142,7 @@ const operations = createVestingSchedule(sourceAccount, {
 
 **Escrow:**
 ```typescript
-import { createEscrow } from '@galaxy/core-stellar-sdk';
+import { createEscrow } from '@galaxy-kj/core-stellar-sdk';
 
 const operation = createEscrow({
   asset: Asset.native(),
@@ -189,7 +189,7 @@ const balance = await service.getClaimableBalance(balanceId);
 
 **Depositing Liquidity:**
 ```typescript
-import { StellarService, Asset } from '@galaxy/core-stellar-sdk';
+import { StellarService, Asset } from '@galaxy-kj/core-stellar-sdk';
 
 const service = new StellarService(networkConfig);
 
@@ -236,7 +236,7 @@ await service.withdrawLiquidity(wallet, {
 
 **Pool Analytics:**
 ```typescript
-import { calculateShareValue, calculateImpermanentLoss, formatPoolAssets } from '@galaxy/core-stellar-sdk';
+import { calculateShareValue, calculateImpermanentLoss, formatPoolAssets } from '@galaxy-kj/core-stellar-sdk';
 
 // Get pool details
 const pool = await service.getLiquidityPool(poolId);
@@ -279,7 +279,7 @@ amountB = (shares / totalShares) * reserveB
 
 **Slippage Protection:**
 ```typescript
-import { calculateMinimumAmounts, calculatePriceBounds } from '@galaxy/core-stellar-sdk';
+import { calculateMinimumAmounts, calculatePriceBounds } from '@galaxy-kj/core-stellar-sdk';
 
 // Calculate minimum amounts with slippage
 const { minAmountA, minAmountB } = calculateMinimumAmounts(
@@ -338,7 +338,7 @@ import {
   SponsoredReservesManager,
   UserOnboardingTemplate,
   calculateOnboardingCost
-} from '@galaxy/core-stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 
 // Create manager
 const manager = new SponsoredReservesManager(networkConfig);
@@ -450,7 +450,7 @@ Integration layer for Stellar DeFi protocols providing unified interfaces for:
 import {
   getProtocolFactory,
   ProtocolConfig,
-} from '@galaxy/core-defi-protocols';
+} from '@galaxy-kj/core-defi-protocols';
 
 // Create protocol configuration
 const config: ProtocolConfig = {
@@ -668,10 +668,10 @@ Social recovery allows users to recover wallet access through trusted guardians 
 
 **Usage Example:**
 ```typescript
-import { SocialRecovery } from '@galaxy/core-wallet/recovery';
-import { Server, Networks } from '@stellar/stellar-sdk';
+import { SocialRecovery } from '@galaxy-kj/core-wallet/recovery';
+import { Horizon, Networks } from '@stellar/stellar-sdk';
 
-const server = new Server('https://horizon-testnet.stellar.org');
+const server = new Horizon.Server('https://horizon-testnet.stellar.org');
 const encryptionKey = 'your-encryption-key-32-chars';
 
 // Initialize recovery system
@@ -785,7 +785,7 @@ The Multi-Signature system enables secure transaction coordination for high-valu
 ## Usage Example
 
 ```javascript
-import { MultiSigWallet } from '@galaxy/core-wallet/multisig';
+import { MultiSigWallet } from '@galaxy-kj/core-wallet/multisig';
 
 const wallet = new MultiSigWallet(server, config);
 
@@ -1140,7 +1140,7 @@ cd tools/cli && npm run build && npm link
 galaxy [command]
 
 # Option 3: Published package (end users)
-npm install -g @galaxy/cli
+npm install -g @galaxy-kj/cli
 galaxy [command]
 ```
 
@@ -1354,7 +1354,7 @@ Hardware wallets provide the highest level of security by keeping private keys o
 **1. Connection Flow:**
 
 ```typescript
-import { LedgerWallet, isLedgerSupported, detectLedgerDevices } from '@galaxy/core-wallet/hardware';
+import { LedgerWallet, isLedgerSupported, detectLedgerDevices } from '@galaxy-kj/core-wallet-auth/hardware';
 
 // Check support
 if (!isLedgerSupported()) {
@@ -1400,7 +1400,7 @@ const signature = await ledger.signTransaction(
 **4. Multiple Accounts:**
 
 ```typescript
-import { buildStellarPath, validateStellarPath } from '@galaxy/core-wallet/hardware';
+import { buildStellarPath, validateStellarPath } from '@galaxy-kj/core-wallet-auth/hardware';
 
 // Get multiple accounts
 const accounts = await ledger.getAccounts(0, 5);
@@ -1435,7 +1435,7 @@ Stellar uses BIP44 with coin type 148:
 **Utilities:**
 
 ```typescript
-import { buildStellarPath, validateStellarPath, parseBIP44Path } from '@galaxy/core-wallet/hardware';
+import { buildStellarPath, validateStellarPath, parseBIP44Path } from '@galaxy-kj/core-wallet-auth/hardware';
 
 // Build path
 const path = buildStellarPath(5); // "44'/148'/5'"
@@ -1466,7 +1466,7 @@ const parsed = parseBIP44Path("44'/148'/5'");
 **Error Handling Pattern:**
 
 ```typescript
-import { LedgerError, parseLedgerError, requiresUserAction, getSuggestedAction } from '@galaxy/core-wallet/hardware';
+import { LedgerError, parseLedgerError, requiresUserAction, getSuggestedAction } from '@galaxy-kj/core-wallet-auth/hardware';
 
 try {
   await ledger.signTransaction(hash);
@@ -1559,8 +1559,8 @@ ledger.clearAccountCache();
 ### Integration with Stellar SDK
 
 ```typescript
-import { LedgerWallet } from '@galaxy/core-wallet/hardware';
-import { StellarService } from '@galaxy/core-stellar-sdk';
+import { LedgerWallet } from '@galaxy-kj/core-wallet-auth/hardware';
+import { StellarService } from '@galaxy-kj/core-stellar-sdk';
 
 // 1. Get public key from Ledger
 const ledger = new LedgerWallet();

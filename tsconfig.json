@@ -40,6 +40,12 @@
       "@galaxy-kj/core-wallet/*": [
         "packages/core/wallet/src/*"
       ],
+      "@galaxy-kj/core-wallet-auth": [
+        "packages/core/wallet/auth/src/index.ts"
+      ],
+      "@galaxy-kj/core-wallet-auth/*": [
+        "packages/core/wallet/auth/src/*"
+      ],
       "@galaxy-kj/core-defi-protocols": [
         "packages/core/defi-protocols/src"
       ],
