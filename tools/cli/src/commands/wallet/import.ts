@@ -1,20 +1,44 @@
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import chalk from 'chalk';
 import ora from 'ora';
 import inquirer from 'inquirer';
 import { Keypair } from '@stellar/stellar-sdk';
 import { walletStorage } from '../../utils/wallet-storage.js';
+import {
+    LEGACY_PASSWORD_OPTION_ERROR,
+    LEGACY_SECRET_ARG_ERROR,
+    readSecretsFromStdin,
+} from '../../utils/secret-input.js';
 
 export const importWalletCommand = new Command('import')
     .description('Import wallet from secret key')
-    .argument('[secret-key]', 'Secret key to import (prompted if not provided)')
     .option('-n, --name <name>', 'Wallet name')
     .option('--testnet', 'Use testnet (default)')
     .option('--mainnet', 'Use mainnet')
     .option('--no-encrypt', 'Store the secret key as plaintext (not recommended)')
-    .option('--password <password>', 'Encryption password (or set GALAXY_WALLET_PASSWORD)')
+    .option('--secret-stdin', 'Read the secret key from stdin (first line)')
+    .option('--password-stdin', 'Read the encryption password from stdin (second line when used with --secret-stdin)')
+    // Kept hidden only so the old, unsafe form fails with a helpful message.
+    .addOption(new Option('--password <password>').hideHelp())
     .option('--json', 'Output as JSON')
-    .action(async (secretKey: string | undefined, options: any) => {
+    .allowExcessArguments(true)
+    .action(async (options: any, command: Command) => {
+        // Refuse secrets passed on argv before doing anything else.
+        const legacyError = command.args.length > 0
+            ? LEGACY_SECRET_ARG_ERROR
+            : options.password !== undefined
+                ? LEGACY_PASSWORD_OPTION_ERROR
+                : undefined;
+        if (legacyError) {
+            if (options.json) {
+                console.error(JSON.stringify({ error: legacyError }));
+            } else {
+                console.error(chalk.red(legacyError));
+            }
+            process.exit(1);
+            return;
+        }
+
         const spinner = ora('Importing wallet...').start();
 
         try {
@@ -22,11 +46,16 @@ export const importWalletCommand = new Command('import')
                 throw new Error('Choose either --mainnet or --testnet, not both');
             }
 
-            // 1. Get secret key if not provided
-            let actualSecretKey = secretKey;
+            const fromStdin = await readSecretsFromStdin({
+                secret: !!options.secretStdin,
+                password: !!options.passwordStdin && options.encrypt !== false,
+            });
+
+            // 1. Get secret key from stdin or a hidden prompt
+            let actualSecretKey = fromStdin.secret;
             if (!actualSecretKey) {
                 if (options.json) {
-                    console.error(JSON.stringify({ error: 'Secret key is required in JSON mode' }));
+                    console.error(JSON.stringify({ error: 'Secret key is required in JSON mode: use --secret-stdin' }));
                     process.exit(1);
                 }
                 spinner.stop();
@@ -101,13 +130,20 @@ export const importWalletCommand = new Command('import')
             // 6. Optional encryption
             let encryptionPassword: string | undefined;
             if (options.encrypt) {
-                encryptionPassword = options.password || process.env.GALAXY_WALLET_PASSWORD;
+                encryptionPassword = fromStdin.password || process.env.GALAXY_WALLET_PASSWORD;
                 if (!encryptionPassword) {
                     if (options.json) {
                         console.error(JSON.stringify({
-                            error: '--password or GALAXY_WALLET_PASSWORD is required in --json mode'
+                            error: '--password-stdin or GALAXY_WALLET_PASSWORD is required in --json mode'
                         }));
                         process.exit(1);
+                    }
+                    if (options.secretStdin) {
+                        // stdin is already consumed, so an interactive prompt cannot work here.
+                        throw new Error(
+                            'With --secret-stdin, also pass --password-stdin (password on the second line) ' +
+                            'or set GALAXY_WALLET_PASSWORD, or use --no-encrypt'
+                        );
                     }
                     spinner.stop();
                     const answers = await inquirer.prompt([
