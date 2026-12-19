@@ -217,7 +217,11 @@ export class WalletStorage {
                     encrypted: content.encrypted === true
                 });
             } catch (e) {
-                // Ignore invalid files
+                // Report unreadable wallet files instead of skipping them silently.
+                const reason = e instanceof Error ? e.message : String(e);
+                console.error(
+                    `Warning: skipping unreadable wallet file '${file}' in ${this.walletsDir}: ${reason}`
+                );
             }
         }
 
@@ -246,7 +250,11 @@ export class WalletStorage {
                         name: path.basename(file, '.json')
                     });
                 } catch (e) {
-                    // Ignore invalid files
+                    // Report unreadable wallet files instead of skipping them silently.
+                    const reason = e instanceof Error ? e.message : String(e);
+                    console.error(
+                        `Warning: skipping unreadable wallet file '${file}' in ${this.walletsDir}: ${reason}`
+                    );
                 }
             }
         }
