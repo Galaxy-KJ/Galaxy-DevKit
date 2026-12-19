@@ -17,6 +17,7 @@ import {
   RecoveryStatus,
   RecoveryAction,
   GuardianApproval,
+  GuardianTransactionSignature,
   RecoveryAttemptLog,
   RecoveryVerificationResult,
   RecoveryNotification,
@@ -54,10 +55,6 @@ function decryptData(encrypted: { ciphertext: string; iv: string; salt: string; 
   const decipher = crypto.createDecipheriv(algorithm, key, iv);
   decipher.setAuthTag(authTag);
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
-}
-
-function createHMAC(data: string, key: string): string {
-  return crypto.createHmac('sha256', key).update(data).digest('base64');
 }
 
 /**
@@ -340,12 +337,28 @@ export class SocialRecovery extends EventEmitter {
   }
 
   /**
-   * Guardian approves a recovery request
+   * Builds the canonical approval payload a guardian must sign.
+   * The payload binds the approval to the request, wallet, new owner,
+   * network and expiry, so a signature cannot be reused elsewhere.
+   */
+  getApprovalPayload(recoveryRequestId: string): string {
+    const request = this.recoveryRequests.get(recoveryRequestId);
+    if (!request) {
+      throw new Error('Recovery request not found');
+    }
+
+    return this.buildApprovalPayload(request);
+  }
+
+  /**
+   * Guardian approves a recovery request by submitting their Ed25519
+   * signature over the canonical approval payload. The guardian secret key
+   * is never accepted or stored by this class.
    */
   async guardianApprove(
     recoveryRequestId: string,
     guardianPublicKey: string,
-    guardianSecretKey: string
+    signature: string
   ): Promise<GuardianApproval> {
     const request = this.recoveryRequests.get(recoveryRequestId);
     if (!request) {
@@ -354,6 +367,10 @@ export class SocialRecovery extends EventEmitter {
 
     if (request.status !== RecoveryStatus.PENDING) {
       throw new Error(`Recovery request is ${request.status}, cannot approve`);
+    }
+
+    if (new Date() > request.executesAt) {
+      throw new Error('Approval window has expired');
     }
 
     // Verify guardian
@@ -371,20 +388,21 @@ export class SocialRecovery extends EventEmitter {
       throw new Error('Guardian has already approved this recovery');
     }
 
-    // Create signature
-    const signature = this.createApprovalSignature(
-      recoveryRequestId,
-      guardianPublicKey,
-      guardianSecretKey
-    );
-
     const approval: GuardianApproval = {
       recoveryRequestId,
       guardianPublicKey,
       approvedAt: new Date(),
       signature,
-      verified: true,
+      verified: false,
     };
+
+    // Never trust the caller: the signature must verify against the
+    // guardian public key over the canonical payload.
+    if (!this.verifyApprovalSignature(approval)) {
+      throw new Error('Invalid guardian approval signature');
+    }
+
+    approval.verified = true;
 
     existingApprovals.push(approval);
     this.approvals.set(recoveryRequestId, existingApprovals);
@@ -434,11 +452,13 @@ export class SocialRecovery extends EventEmitter {
   }
 
   /**
-   * Completes the recovery process
+   * Completes the recovery process using guardian signatures only.
+   * The lost owner key is not required: guardians sign the setOptions
+   * transaction that transfers control to the new owner key.
    */
   async completeRecovery(
     recoveryRequestId: string,
-    currentOwnerSecretKey: string
+    guardianSignatures: GuardianTransactionSignature[] = []
   ): Promise<{ success: boolean; transactionHash?: string }> {
     const request = this.recoveryRequests.get(recoveryRequestId);
     if (!request) {
@@ -456,9 +476,24 @@ export class SocialRecovery extends EventEmitter {
       );
     }
 
-    // Verify all approvals
+    // Verify every stored approval cryptographically, and reject duplicates.
     const approvals = this.approvals.get(recoveryRequestId) || [];
-    if (approvals.length < this.config.threshold) {
+    const approvedGuardians = new Set<string>();
+    for (const approval of approvals) {
+      if (!this.verifyApprovalSignature(approval)) {
+        throw new Error(
+          `Invalid approval signature from guardian ${approval.guardianPublicKey}`
+        );
+      }
+      if (approvedGuardians.has(approval.guardianPublicKey)) {
+        throw new Error(
+          `Duplicate approval from guardian ${approval.guardianPublicKey}`
+        );
+      }
+      approvedGuardians.add(approval.guardianPublicKey);
+    }
+
+    if (approvedGuardians.size < this.config.threshold) {
       throw new Error('Insufficient approvals');
     }
 
@@ -476,7 +511,8 @@ export class SocialRecovery extends EventEmitter {
     try {
       const transactionHash = await this.executeRecoveryOnStellar(
         request,
-        currentOwnerSecretKey
+        approvedGuardians,
+        guardianSignatures
       );
 
       request.status = RecoveryStatus.EXECUTED;
@@ -543,39 +579,172 @@ export class SocialRecovery extends EventEmitter {
   }
 
   /**
-   * Executes recovery on Stellar network using multi-sig
+   * Prepares the unsigned setOptions transaction guardians must sign.
+   * Returns the transaction XDR and its hash (hex). Guardians sign the
+   * 32-byte transaction hash with their Ed25519 key.
+   */
+  async prepareRecoveryTransaction(
+    recoveryRequestId: string
+  ): Promise<{ xdr: string; hash: string }> {
+    const request = this.recoveryRequests.get(recoveryRequestId);
+    if (!request) {
+      throw new Error('Recovery request not found');
+    }
+
+    if (request.testMode) {
+      throw new Error('Test-mode recoveries do not build on-chain transactions');
+    }
+
+    if (request.status !== RecoveryStatus.APPROVED) {
+      throw new Error(`Recovery request is ${request.status}, cannot prepare`);
+    }
+
+    const account = await this.server.loadAccount(request.walletPublicKey);
+    const transaction = this.buildRecoveryTransaction(request, account);
+    const xdr = transaction.toXDR();
+    const hash = transaction.hash().toString('hex');
+
+    request.metadata = {
+      ...request.metadata,
+      recoveryTransactionXdr: xdr,
+      recoveryTransactionHash: hash,
+    };
+
+    return { xdr, hash };
+  }
+
+  /**
+   * Sets up the wallet account for recovery: guardians become account
+   * signers and the account threshold matches the recovery threshold.
+   * This is the only step that needs the current owner key.
+   */
+  async setupWalletForRecovery(walletSecretKey: string): Promise<string> {
+    const owner = Keypair.fromSecret(walletSecretKey);
+    const account = await this.server.loadAccount(owner.publicKey());
+    const threshold = this.config.threshold;
+
+    const builder = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: this.networkPassphrase,
+    }).addOperation(
+      Operation.setOptions({
+        masterWeight: threshold,
+        lowThreshold: threshold,
+        medThreshold: threshold,
+        highThreshold: threshold,
+      })
+    );
+
+    for (const guardian of this.config.guardians) {
+      if (guardian.status !== GuardianStatus.ACTIVE) {
+        continue;
+      }
+      builder.addOperation(
+        Operation.setOptions({
+          signer: { ed25519PublicKey: guardian.publicKey, weight: 1 },
+        })
+      );
+    }
+
+    const transaction = builder.setTimeout(30).build();
+    transaction.sign(owner);
+    const result = await this.server.submitTransaction(transaction);
+    return result.hash;
+  }
+
+  /**
+   * Builds the setOptions transaction that transfers wallet control to the
+   * new owner. The old master key is disabled and guardian signers removed.
+   */
+  private buildRecoveryTransaction(
+    request: RecoveryRequest,
+    account: Awaited<ReturnType<Horizon.Server['loadAccount']>>
+  ) {
+    const builder = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: this.networkPassphrase,
+    }).addOperation(
+      Operation.setOptions({
+        masterWeight: 0,
+        lowThreshold: 1,
+        medThreshold: 1,
+        highThreshold: 1,
+        signer: { ed25519PublicKey: request.newOwnerKey, weight: 1 },
+      })
+    );
+
+    for (const guardian of this.config.guardians) {
+      if (guardian.status !== GuardianStatus.ACTIVE) {
+        continue;
+      }
+      builder.addOperation(
+        Operation.setOptions({
+          signer: { ed25519PublicKey: guardian.publicKey, weight: 0 },
+        })
+      );
+    }
+
+    return builder.setTimeout(30).build();
+  }
+
+  /**
+   * Executes recovery on Stellar network using guardian multi-signatures.
    */
   private async executeRecoveryOnStellar(
     request: RecoveryRequest,
-    currentOwnerSecretKey: string
+    approvedGuardians: Set<string>,
+    guardianSignatures: GuardianTransactionSignature[]
   ): Promise<string> {
-    const currentOwnerKeypair = Keypair.fromSecret(currentOwnerSecretKey);
-    const account = await this.server.loadAccount(request.walletPublicKey);
+    let transaction;
 
-    // Create transaction to change account signers
-    // This is a simplified version - in production, you'd use Stellar's multi-sig
-    // to transfer control to the new owner key
+    const preparedXdr = request.metadata?.recoveryTransactionXdr as
+      | string
+      | undefined;
+    if (preparedXdr) {
+      transaction = TransactionBuilder.fromXDR(preparedXdr, this.networkPassphrase);
+    } else {
+      const account = await this.server.loadAccount(request.walletPublicKey);
+      transaction = this.buildRecoveryTransaction(request, account);
+    }
 
-    const transaction = new TransactionBuilder(account, {
-      fee: BASE_FEE,
-      networkPassphrase: this.networkPassphrase,
-    })
-      .addOperation(
-        Operation.setOptions({
-          signer: {
-            ed25519PublicKey: request.newOwnerKey,
-            weight: 1,
-          },
-        })
-      )
-      .setTimeout(30)
-      .build();
+    const transactionHash = transaction.hash();
+    const seen = new Set<string>();
+    let applied = 0;
 
-    // Sign with current owner
-    transaction.sign(currentOwnerKeypair);
+    for (const { guardianPublicKey, signature } of guardianSignatures) {
+      if (seen.has(guardianPublicKey)) {
+        throw new Error(`Duplicate transaction signature from guardian ${guardianPublicKey}`);
+      }
+      seen.add(guardianPublicKey);
 
-    // In a real implementation, you'd also need signatures from guardians
-    // This is a simplified version
+      if (!approvedGuardians.has(guardianPublicKey)) {
+        throw new Error(`Guardian ${guardianPublicKey} has not approved this recovery`);
+      }
+
+      let valid = false;
+      try {
+        const guardianKeypair = Keypair.fromPublicKey(guardianPublicKey);
+        valid = guardianKeypair.verify(
+          transactionHash,
+          Buffer.from(signature, 'base64')
+        );
+      } catch {
+        valid = false;
+      }
+
+      if (!valid) {
+        throw new Error(`Invalid transaction signature from guardian ${guardianPublicKey}`);
+      }
+
+      transaction.addSignature(guardianPublicKey, signature);
+      applied++;
+    }
+
+    if (applied < this.config.threshold) {
+      throw new Error(
+        `Insufficient guardian signatures: ${applied}/${this.config.threshold}`
+      );
+    }
 
     const result = await this.server.submitTransaction(transaction);
     return result.hash;
@@ -630,24 +799,38 @@ export class SocialRecovery extends EventEmitter {
   }
 
   /**
-   * Creates an approval signature
+   * Builds the canonical approval payload.
    */
-  private createApprovalSignature(
-    recoveryRequestId: string,
-    guardianPublicKey: string,
-    guardianSecretKey: string
-  ): string {
-    const data = `${recoveryRequestId}:${guardianPublicKey}`;
-    return createHMAC(data, guardianSecretKey);
+  private buildApprovalPayload(request: RecoveryRequest): string {
+    return [
+      'galaxy-social-recovery-approval:v1',
+      request.id,
+      request.walletPublicKey,
+      request.newOwnerKey,
+      this.networkPassphrase,
+      request.executesAt.toISOString(),
+    ].join('|');
   }
 
   /**
-   * Verifies an approval signature
+   * Verifies an approval signature against the guardian public key.
    */
   private verifyApprovalSignature(approval: GuardianApproval): boolean {
-    // In a real implementation, you'd verify the signature using the guardian's public key
-    // This is a simplified version
-    return approval.verified;
+    const request = this.recoveryRequests.get(approval.recoveryRequestId);
+    if (!request) {
+      return false;
+    }
+
+    try {
+      const guardianKeypair = Keypair.fromPublicKey(approval.guardianPublicKey);
+      const payload = this.buildApprovalPayload(request);
+      return guardianKeypair.verify(
+        Buffer.from(payload, 'utf8'),
+        Buffer.from(approval.signature, 'base64')
+      );
+    } catch {
+      return false;
+    }
   }
 
   /**

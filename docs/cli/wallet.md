@@ -625,6 +625,46 @@ galaxy wallet recovery initiate \
   --network testnet
 ```
 
+#### Guardian Approval
+
+Guardians sign a canonical payload with their Ed25519 key. The recovery system verifies the signature against the guardian public key. Never share a guardian secret key.
+
+**Show the payload to sign:**
+```bash
+galaxy wallet recovery approve \
+  --request recovery-... \
+  --guardian GXXXXX...
+```
+
+**Submit the signature:**
+```bash
+galaxy wallet recovery approve \
+  --request recovery-... \
+  --guardian GXXXXX... \
+  --signature <base64-signature>
+```
+
+#### Prepare Execution Transaction
+
+Builds the `setOptions` transaction that transfers control to the new owner.
+
+```bash
+galaxy wallet recovery prepare --request recovery-...
+```
+
+The command prints the transaction hash and XDR. Each guardian signs the 32-byte hash.
+
+#### Execute Recovery
+
+Executes with guardian signatures only. The lost owner secret key is not needed.
+
+```bash
+galaxy wallet recovery execute \
+  --request recovery-... \
+  --signature "GXXXXX...:<base64-signature>" \
+  --signature "GYYYYY...:<base64-signature>"
+```
+
 ---
 
 ### Backup and Restore

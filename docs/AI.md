@@ -641,8 +641,9 @@ Social recovery allows users to recover wallet access through trusted guardians 
 
 3. **Guardian Approval:**
    - Guardians receive approval requests
-   - Each guardian independently approves
-   - System tracks approvals
+   - Each guardian signs the canonical payload (request ID, wallet, new owner, network passphrase, expiry) with their Ed25519 key
+   - The system verifies each signature against the guardian public key
+   - No guardian secret key is ever sent to the recovery system
    - Threshold reached triggers time-lock countdown
 
 4. **Time-Lock Period:**
@@ -653,13 +654,14 @@ Social recovery allows users to recover wallet access through trusted guardians 
 
 5. **Recovery Execution:**
    - After time-lock expires, recovery executes
-   - Uses Stellar multi-sig to transfer control
+   - Guardians are account signers, so their signatures on the `setOptions` transaction are enough
+   - The lost owner secret key is not needed
    - New owner key gains wallet access
    - All parties notified of completion
 
 **Security Considerations:**
 - **Encrypted Guardian Contacts** - Contact information stored encrypted
-- **Multi-Factor Verification** - Cryptographic signatures for approvals
+- **Multi-Factor Verification** - Ed25519 signatures for approvals, verified against guardian public keys
 - **Fraud Detection** - Risk scoring and fraud indicator detection
 - **Recovery Attempt Logging** - All actions logged for audit
 - **Time-Lock Protection** - Prevents immediate execution
@@ -704,18 +706,29 @@ const request = await recovery.initiateRecovery(
   newOwnerPublicKey
 );
 
-// Guardian approves
+// Guardian signs the canonical approval payload
+const payload = recovery.getApprovalPayload(request.id);
+const approvalSignature = guardianKeypair
+  .sign(Buffer.from(payload, 'utf8'))
+  .toString('base64');
 await recovery.guardianApprove(
   request.id,
   guardianPublicKey,
-  guardianSecretKey
+  approvalSignature
 );
 
-// Complete recovery (after time-lock)
-const result = await recovery.completeRecovery(
-  request.id,
-  currentOwnerSecretKey
-);
+// After the time-lock, prepare the setOptions transaction guardians sign
+const { hash } = await recovery.prepareRecoveryTransaction(request.id);
+
+// Each guardian signs the 32-byte transaction hash
+const txSignature = guardianKeypair
+  .sign(Buffer.from(hash, 'hex'))
+  .toString('base64');
+
+// Complete recovery with guardian signatures only (no owner secret key)
+const result = await recovery.completeRecovery(request.id, [
+  { guardianPublicKey, signature: txSignature },
+]);
 ```
 
 **Recovery Testing:**

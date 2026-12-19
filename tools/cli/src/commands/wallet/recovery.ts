@@ -7,7 +7,7 @@ import path from 'path';
 import os from 'os';
 import { Horizon, Networks } from '@stellar/stellar-sdk';
 import { SocialRecovery } from '../../../../../packages/core/wallet/src/recovery/SocialRecovery.js';
-import { SocialRecoveryConfig, RecoveryRequest } from '../../../../../packages/core/wallet/src/recovery/types.js';
+import { SocialRecoveryConfig, GuardianTransactionSignature } from '../../../../../packages/core/wallet/src/recovery/types.js';
 
 const RECOVERY_FILE = 'social-recovery.json';
 
@@ -24,13 +24,30 @@ class PersistedSocialRecovery extends SocialRecovery {
         super(config, server, networkPassphrase, encryptionKey);
     }
 
-    // Load state from JSON
+    // Load state from JSON, reviving Date fields
     loadState(data: any) {
         if (data.recoveryRequests) {
-            (this as any).recoveryRequests = new Map(data.recoveryRequests);
+            const requests = data.recoveryRequests.map(([id, request]: [string, any]) => [
+                id,
+                {
+                    ...request,
+                    initiatedAt: new Date(request.initiatedAt),
+                    executesAt: new Date(request.executesAt),
+                    completedAt: request.completedAt ? new Date(request.completedAt) : undefined,
+                    cancelledAt: request.cancelledAt ? new Date(request.cancelledAt) : undefined,
+                },
+            ]);
+            (this as any).recoveryRequests = new Map(requests);
         }
         if (data.approvals) {
-            (this as any).approvals = new Map(data.approvals);
+            const approvals = data.approvals.map(([id, list]: [string, any[]]) => [
+                id,
+                list.map((approval: any) => ({
+                    ...approval,
+                    approvedAt: new Date(approval.approvedAt),
+                })),
+            ]);
+            (this as any).approvals = new Map(approvals);
         }
     }
 
@@ -73,6 +90,24 @@ async function loadManager(options: any): Promise<PersistedSocialRecovery | null
 
     manager.loadState(data);
     return manager;
+}
+
+async function saveManager(manager: PersistedSocialRecovery) {
+    const recoveryPath = await getRecoveryPath();
+    await fs.writeJson(recoveryPath, manager.exportState(), { spaces: 2 });
+}
+
+function parseGuardianSignatures(values: string[]): GuardianTransactionSignature[] {
+    return values.map((value) => {
+        const separator = value.indexOf(':');
+        if (separator <= 0 || separator === value.length - 1) {
+            throw new Error(`Invalid signature format "${value}". Expected <guardian-public-key>:<base64-signature>`);
+        }
+        return {
+            guardianPublicKey: value.slice(0, separator),
+            signature: value.slice(separator + 1),
+        };
+    });
 }
 
 export const recoveryCommand = new Command('recovery')
@@ -123,9 +158,35 @@ recoveryCommand.command('setup')
 
             const manager = new PersistedSocialRecovery(config, server, networkPassphrase, password);
 
+            // Optionally configure the wallet account so guardians are signers.
+            spinner.stop();
+            const { configureOnChain } = await inquirer.prompt([
+                {
+                    type: 'confirm',
+                    name: 'configureOnChain',
+                    message: 'Set guardians as account signers on-chain now? (needs the current wallet secret key)',
+                    default: false
+                }
+            ]);
+
+            if (configureOnChain) {
+                const { walletSecret } = await inquirer.prompt([
+                    {
+                        type: 'password',
+                        name: 'walletSecret',
+                        message: 'Current wallet secret key:',
+                        mask: '*'
+                    }
+                ]);
+                spinner.start('Configuring account signers...');
+                const transactionHash = await manager.setupWalletForRecovery(walletSecret);
+                console.log(chalk.gray(`Account configured. Transaction: ${transactionHash}`));
+            }
+
+            spinner.start('Saving configuration...');
+
             // Save
-            const recoveryPath = await getRecoveryPath();
-            await fs.writeJson(recoveryPath, manager.exportState(), { spaces: 2 });
+            await saveManager(manager);
 
             spinner.succeed(chalk.green('Social recovery configured!'));
             console.log(chalk.gray(`Guardians: ${guardians.length}`));
@@ -141,6 +202,7 @@ recoveryCommand.command('initiate')
     .description('Start recovery process')
     .requiredOption('--target <wallet-public-key>', 'Wallet to recover')
     .requiredOption('--new-owner <public-key>', 'New owner public key')
+    .option('--test-mode', 'Run a dry-run recovery without on-chain execution', false)
     .option('--network <network>', 'Network', 'testnet')
     .action(async (options: any) => {
         const spinner = ora('Initiating recovery...').start();
@@ -155,19 +217,14 @@ recoveryCommand.command('initiate')
 
             spinner.start('Creating recovery request...');
 
-            // Note: We use testMode=true here to skip on-chain validation for CLI demo purposes unless fully integrated
-            // But typically initiateRecovery validates on-chain state.
-            // Assuming testnet for now.
-
             const request = await manager.initiateRecovery(
                 options.target,
                 options.newOwner,
-                true
+                options.testMode === true
             );
 
             // Save state
-            const recoveryPath = await getRecoveryPath();
-            await fs.writeJson(recoveryPath, manager.exportState(), { spaces: 2 });
+            await saveManager(manager);
 
             spinner.succeed(chalk.green('Recovery initiated!'));
             console.log(chalk.blue('Recovery Request Details:'));
@@ -176,9 +233,125 @@ recoveryCommand.command('initiate')
             console.log(`  New Owner: ${request.newOwnerKey}`);
             console.log(`  Status: ${request.status}`);
             console.log(`  Execute After: ${request.executesAt}`);
+            console.log('');
+            console.log(chalk.gray('Guardians sign the approval payload shown by:'));
+            console.log(chalk.gray(`  galaxy wallet recovery approve --request ${request.id} --guardian <guardian-public-key>`));
 
         } catch (error) {
             spinner.fail(chalk.red('Failed to initiate recovery'));
+            if (error instanceof Error) console.error(chalk.red(error.message));
+        }
+    });
+
+recoveryCommand.command('approve')
+    .description('Approve a recovery request with a guardian signature')
+    .requiredOption('--request <id>', 'Recovery request ID')
+    .requiredOption('--guardian <public-key>', 'Guardian public key')
+    .option('--signature <base64>', 'Base64 Ed25519 signature over the approval payload')
+    .option('--network <network>', 'Network', 'testnet')
+    .action(async (options: any) => {
+        const spinner = ora('Processing guardian approval...').start();
+
+        try {
+            spinner.stop();
+            const manager = await loadManager(options);
+            if (!manager) {
+                console.error(chalk.red('Recovery not configured. Run "galaxy wallet recovery setup" first.'));
+                return;
+            }
+
+            if (!options.signature) {
+                const payload = manager.getApprovalPayload(options.request);
+                console.log(chalk.blue('Approval payload (sign these exact bytes with the guardian key):'));
+                console.log(payload);
+                console.log('');
+                console.log(chalk.gray('Then run:'));
+                console.log(chalk.gray(`  galaxy wallet recovery approve --request ${options.request} --guardian ${options.guardian} --signature <base64>`));
+                return;
+            }
+
+            spinner.start('Verifying guardian signature...');
+            const approval = await manager.guardianApprove(
+                options.request,
+                options.guardian,
+                options.signature
+            );
+
+            await saveManager(manager);
+
+            spinner.succeed(chalk.green('Guardian approval verified and recorded!'));
+            console.log(`  Guardian: ${approval.guardianPublicKey}`);
+            console.log(`  Verified: ${approval.verified}`);
+            console.log(`  Approved At: ${approval.approvedAt.toISOString()}`);
+
+        } catch (error) {
+            spinner.fail(chalk.red('Approval failed'));
+            if (error instanceof Error) console.error(chalk.red(error.message));
+        }
+    });
+
+recoveryCommand.command('prepare')
+    .description('Build the setOptions transaction guardians must sign')
+    .requiredOption('--request <id>', 'Recovery request ID')
+    .option('--network <network>', 'Network', 'testnet')
+    .action(async (options: any) => {
+        const spinner = ora('Preparing recovery transaction...').start();
+
+        try {
+            spinner.stop();
+            const manager = await loadManager(options);
+            if (!manager) {
+                console.error(chalk.red('Recovery not configured. Run "galaxy wallet recovery setup" first.'));
+                return;
+            }
+
+            spinner.start('Building transaction...');
+            const { xdr, hash } = await manager.prepareRecoveryTransaction(options.request);
+            await saveManager(manager);
+
+            spinner.succeed(chalk.green('Recovery transaction prepared!'));
+            console.log(`  Hash: ${hash}`);
+            console.log(`  XDR: ${xdr}`);
+            console.log('');
+            console.log(chalk.gray('Guardians sign the 32-byte hash with their Ed25519 key.'));
+
+        } catch (error) {
+            spinner.fail(chalk.red('Preparation failed'));
+            if (error instanceof Error) console.error(chalk.red(error.message));
+        }
+    });
+
+recoveryCommand.command('execute')
+    .description('Execute a recovery using guardian signatures only')
+    .requiredOption('--request <id>', 'Recovery request ID')
+    .option('--signature <guardian:base64>', 'Guardian transaction signature (repeatable)', (value: string, previous: string[]) => [...previous, value], [])
+    .option('--network <network>', 'Network', 'testnet')
+    .action(async (options: any) => {
+        const spinner = ora('Executing recovery...').start();
+
+        try {
+            spinner.stop();
+            const manager = await loadManager(options);
+            if (!manager) {
+                console.error(chalk.red('Recovery not configured. Run "galaxy wallet recovery setup" first.'));
+                return;
+            }
+
+            const signatures = parseGuardianSignatures(options.signature || []);
+
+            spinner.start('Submitting guardian-signed transaction...');
+            const result = await manager.completeRecovery(options.request, signatures);
+
+            await saveManager(manager);
+
+            spinner.succeed(chalk.green('Recovery executed!'));
+            console.log(`  Success: ${result.success}`);
+            if (result.transactionHash) {
+                console.log(`  Transaction: ${result.transactionHash}`);
+            }
+
+        } catch (error) {
+            spinner.fail(chalk.red('Execution failed'));
             if (error instanceof Error) console.error(chalk.red(error.message));
         }
     });
