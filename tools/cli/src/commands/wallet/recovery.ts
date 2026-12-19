@@ -202,7 +202,8 @@ recoveryCommand.command('initiate')
     .description('Start recovery process')
     .requiredOption('--target <wallet-public-key>', 'Wallet to recover')
     .requiredOption('--new-owner <public-key>', 'New owner public key')
-    .option('--test-mode', 'Run a dry-run recovery without on-chain execution', false)
+    .option('--test', 'Run a dry-run recovery without on-chain execution', false)
+    .option('--test-mode', 'Run a dry-run recovery without on-chain execution (alias for --test)', false)
     .option('--network <network>', 'Network', 'testnet')
     .action(async (options: any) => {
         const spinner = ora('Initiating recovery...').start();
@@ -215,12 +216,18 @@ recoveryCommand.command('initiate')
                 return;
             }
 
+            const testMode = options.test === true || options.testMode === true;
+
+            if (testMode) {
+                console.log(chalk.yellow.bold('WARNING: Test mode enabled. This recovery is a dry run and skips on-chain validation.'));
+            }
+
             spinner.start('Creating recovery request...');
 
             const request = await manager.initiateRecovery(
                 options.target,
                 options.newOwner,
-                options.testMode === true
+                testMode
             );
 
             // Save state
@@ -232,7 +239,17 @@ recoveryCommand.command('initiate')
             console.log(`  Target: ${request.walletPublicKey}`);
             console.log(`  New Owner: ${request.newOwnerKey}`);
             console.log(`  Status: ${request.status}`);
-            console.log(`  Execute After: ${request.executesAt}`);
+            console.log(`  Execute After: ${request.executesAt.toISOString()}`);
+            console.log('');
+            const config = manager.exportState().config;
+            console.log(chalk.blue('Time lock:'));
+            console.log(`  Executes after: ${request.executesAt.toISOString()}`);
+            console.log('');
+            console.log(chalk.blue('Guardians who must approve:'));
+            for (const guardian of config.guardians) {
+                console.log(`  - ${guardian.publicKey}`);
+            }
+            console.log(`  Threshold: ${config.threshold} of ${config.guardians.length}`);
             console.log('');
             console.log(chalk.gray('Guardians sign the approval payload shown by:'));
             console.log(chalk.gray(`  galaxy wallet recovery approve --request ${request.id} --guardian <guardian-public-key>`));

@@ -269,6 +269,15 @@ export class SocialRecovery extends EventEmitter {
       throw new Error('Recovery testing is not enabled');
     }
 
+    // In real mode, validate that the target account exists and is funded.
+    if (!testMode) {
+      try {
+        await this.server.loadAccount(walletPublicKey);
+      } catch {
+        throw new Error('Target account not found or not funded');
+      }
+    }
+
     // Verify fraud indicators
     const verification = await this.verifyRecoveryRequest(
       walletPublicKey,
