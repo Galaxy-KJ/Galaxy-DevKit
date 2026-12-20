@@ -8,6 +8,8 @@ import { SdexProtocol } from '../../src/protocols/sdex/sdex-protocol';
 import { ProtocolConfig, ProtocolType, Asset } from '../../src/types/defi-types';
 import { InvalidOperationError } from '../../src/errors';
 import { Operation } from '@stellar/stellar-sdk';
+import BigNumber from 'bignumber.js';
+import { DexAggregatorService } from '../../src/aggregator/DexAggregatorService';
 import {
   assetsMatch,
   assetKey,
@@ -65,14 +67,7 @@ jest.mock('@stellar/stellar-sdk', () => {
                 destination_asset_code: 'USDC',
                 destination_asset_issuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
                 destination_amount: '9.5000000',
-                path: [
-                  { asset_type: 'native' },
-                  {
-                    asset_type: 'credit_alphanum4',
-                    asset_code: 'USDC',
-                    asset_issuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
-                  },
-                ],
+                path: [],
               },
             ],
           }),
@@ -267,10 +262,9 @@ describe('SdexProtocol – getSwapQuote()', () => {
     expect(quote.validUntil.getTime()).toBeGreaterThan(Date.now());
   });
 
-  it('path contains asset identifiers', async () => {
+  it('direct path has no intermediate assets', async () => {
     const quote = await protocol.getSwapQuote(XLM, USDC, '10');
-    expect(quote.path).toContain('XLM');
-    expect(quote.path.some((p) => p.startsWith('USDC:'))).toBe(true);
+    expect(quote.path).toEqual([]);
   });
 
   it('applies 1% slippage to derive minimumReceived', async () => {
@@ -306,42 +300,143 @@ describe('SdexProtocol – getSwapQuote()', () => {
     await expect(protocol.getSwapQuote(XLM, USDC, '-1')).rejects.toThrow();
   });
 
-  it('handles multi-hop path (intermediate asset)', async () => {
+  it('estimates multi-hop impact using the same route in a small-amount query', async () => {
     const horizonMock = (protocol as any).horizonServer;
-    horizonMock.strictSendPaths.mockReturnValueOnce({
-      call: jest.fn().mockResolvedValue({
-        records: [
-          {
-            source_asset_type: 'native',
-            source_amount: '10',
-            destination_asset_type: 'credit_alphanum4',
-            destination_asset_code: 'BTC',
-            destination_asset_issuer:
-              'GDPJALI4AZKUU2W426U5WKMAT6CN3AJRPIIRYR2YM54TL2GDWO5O2MZM',
-            destination_amount: '0.0003000',
-            path: [
-              { asset_type: 'native' },
-              {
-                asset_type: 'credit_alphanum4',
-                asset_code: 'USDC',
-                asset_issuer: ISSUER,
-              },
-              {
-                asset_type: 'credit_alphanum4',
-                asset_code: 'BTC',
-                asset_issuer: 'GDPJALI4AZKUU2W426U5WKMAT6CN3AJRPIIRYR2YM54TL2GDWO5O2MZM',
-              },
-            ],
-          },
-        ],
-      }),
-    });
+    const path = [{ asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: ISSUER }];
+    horizonMock.strictSendPaths
+      .mockReturnValueOnce({ call: jest.fn().mockResolvedValue({ records: [
+        { destination_amount: '0.0003000', path },
+      ] }) })
+      .mockReturnValueOnce({ call: jest.fn().mockResolvedValue({ records: [
+        { destination_amount: '0.0000010', path: [] }, // Ignore a better, different route.
+        { destination_amount: '0.0000004', path },
+      ] }) });
 
     const quote = await protocol.getSwapQuote(XLM, BTC, '10');
     expect(quote.amountOut).toBe('0.0003000');
-    expect(quote.path).toHaveLength(3);
-    expect(quote.path[1]).toMatch(/^USDC:/);
+    expect(quote.path).toEqual([`USDC:${ISSUER}`]);
+    expect(quote.priceImpact).toBe('25.0000000');
+    expect(horizonMock.strictSendPaths.mock.calls[1][1]).toBe('0.0100000');
+    expect(horizonMock.orderbook).not.toHaveBeenCalled();
   });
+
+  it('reports increasing impact when a larger trade consumes worse bids', async () => {
+    const horizonMock = (protocol as any).horizonServer;
+    horizonMock.strictSendPaths.mockImplementation((_source: unknown, amount: string) => ({
+      call: jest.fn().mockResolvedValue({ records: [{
+        destination_amount: amount === '10' ? '1.0000000' : '9.5000000', path: [],
+      }] }),
+    }));
+    expect((await protocol.getSwapQuote(XLM, USDC, '10')).priceImpact).toBe('0.0000000');
+    expect((await protocol.getSwapQuote(XLM, USDC, '100')).priceImpact).toBe('5.0000000');
+  });
+
+  it('uses the bid in the reversed input/output book, not its ask', async () => {
+    const horizonMock = (protocol as any).horizonServer;
+    horizonMock.orderbook.mockReturnValueOnce({ limit: jest.fn().mockReturnValue({
+      call: jest.fn().mockResolvedValue({ bids: [{ price: '10', amount: '100' }], asks: [{ price: '11', amount: '100' }] }),
+    }) });
+    horizonMock.strictSendPaths.mockReturnValueOnce({ call: jest.fn().mockResolvedValue({
+      records: [{ destination_amount: '95', path: [] }],
+    }) });
+    expect((await protocol.getSwapQuote(USDC, XLM, '10')).priceImpact).toBe('5.0000000');
+    const [base, counter] = horizonMock.orderbook.mock.calls[0];
+    expect(base.getCode()).toBe('USDC');
+    expect(counter.isNative()).toBe(true);
+  });
+
+  it.each([0, 0.025, 0.5])('applies custom slippage %s', async (slippage) => {
+    const quote = await protocol.getSwapQuote(XLM, USDC, '10', slippage);
+    expect(quote.minimumReceived).toBe((9.5 * (1 - slippage)).toFixed(7));
+  });
+
+  it('uses configured slippage and lets an explicit zero override it', async () => {
+    const configured = new SdexProtocol({ ...mockConfig, slippageTolerance: 0.05 });
+    await configured.initialize();
+    expect((await configured.getSwapQuote(XLM, USDC, '10')).minimumReceived).toBe('9.0250000');
+    expect((await configured.getSwapQuote(XLM, USDC, '10', 0)).minimumReceived).toBe('9.5000000');
+  });
+
+  it('rounds the minimum down to Stellar precision without binary floating-point loss', async () => {
+    const horizonMock = (protocol as any).horizonServer;
+    horizonMock.strictSendPaths.mockReturnValueOnce({ call: jest.fn().mockResolvedValue({
+      records: [{ destination_amount: '1.0000001', path: [] }],
+    }) });
+    expect((await protocol.getSwapQuote(XLM, USDC, '10', 0.1)).minimumReceived).toBe('0.9000000');
+  });
+
+  it.each([-0.01, 0.50001, NaN, Infinity, -Infinity])('rejects invalid slippage %s before querying', async (slippage) => {
+    await expect(protocol.getSwapQuote(XLM, USDC, '10', slippage)).rejects.toThrow(/slippageTolerance/);
+    expect((protocol as any).horizonServer.strictSendPaths).not.toHaveBeenCalled();
+  });
+
+  it('validates configured slippage too', async () => {
+    const configured = new SdexProtocol({ ...mockConfig, slippageTolerance: 1 });
+    await configured.initialize();
+    await expect(configured.getSwapQuote(XLM, USDC, '10')).rejects.toThrow(/slippageTolerance/);
+  });
+
+  it.each([undefined, '0', '-1', 'NaN', 'Infinity'])('rejects an unavailable or invalid bid %s', async (price) => {
+    const horizonMock = (protocol as any).horizonServer;
+    horizonMock.orderbook.mockReturnValueOnce({ limit: jest.fn().mockReturnValue({
+      call: jest.fn().mockResolvedValue({ bids: price ? [{ price, amount: '1' }] : [], asks: [] }),
+    }) });
+    await expect(protocol.getSwapQuote(XLM, USDC, '10')).rejects.toThrow(/no valid best bid/);
+  });
+
+  it.each([
+    { records: [] },
+    { records: [{ destination_amount: '0', path: [{ asset_type: 'native' }] }] },
+    { records: [{ destination_amount: '1', path: [] }] },
+  ])(
+    'rejects missing, zero-output, or mismatched multi-hop reference quotes: %j', async ({ records }) => {
+      const horizonMock = (protocol as any).horizonServer;
+      horizonMock.strictSendPaths
+        .mockReturnValueOnce({ call: jest.fn().mockResolvedValue({ records: [
+          { destination_amount: '1', path: [{ asset_type: 'native' }] },
+        ] }) })
+        .mockReturnValueOnce({ call: jest.fn().mockResolvedValue({ records }) });
+      await expect(protocol.getSwapQuote(USDC, BTC, '10')).rejects.toThrow(/no valid small-amount quote/);
+    },
+  );
+
+  it.each([['1000000', '1.0000000'], ['0.0000001', '0.0000001']])(
+    'bounds the probe for input %s to %s', async (amount, probeAmount) => {
+      const horizonMock = (protocol as any).horizonServer;
+      horizonMock.strictSendPaths.mockImplementation((_source: unknown, sourceAmount: string) => ({
+        call: jest.fn().mockResolvedValue({ records: [{
+          destination_amount: sourceAmount, path: [{ asset_type: 'native' }],
+        }] }),
+      }));
+      expect((await protocol.getSwapQuote(USDC, BTC, amount)).priceImpact).toBe('0.0000000');
+      expect(horizonMock.strictSendPaths.mock.calls[1][1]).toBe(probeAmount);
+    },
+  );
+
+  it('propagates a failed spot-price request', async () => {
+    const horizonMock = (protocol as any).horizonServer;
+    horizonMock.orderbook.mockReturnValueOnce({ limit: jest.fn().mockReturnValue({
+      call: jest.fn().mockRejectedValue(new Error('Horizon unavailable')),
+    }) });
+    await expect(protocol.getSwapQuote(XLM, USDC, '10')).rejects.toThrow(/Horizon unavailable/);
+  });
+
+  it.each(['0', '-1', 'NaN', 'Infinity'])('rejects invalid execution output %s', async (destination_amount) => {
+    const horizonMock = (protocol as any).horizonServer;
+    horizonMock.strictSendPaths.mockReturnValueOnce({ call: jest.fn().mockResolvedValue({
+      records: [{ destination_amount, path: [] }],
+    }) });
+    await expect(protocol.getSwapQuote(XLM, USDC, '10')).rejects.toThrow(/Invalid SDEX execution price/);
+  });
+
+  it('preserves negative impact for price improvement relative to the book', async () => {
+    const horizonMock = (protocol as any).horizonServer;
+    horizonMock.strictSendPaths.mockReturnValueOnce({ call: jest.fn().mockResolvedValue({
+      records: [{ destination_amount: '1.01', path: [] }],
+    }) });
+    expect((await protocol.getSwapQuote(XLM, USDC, '10')).priceImpact).toBe('-1.0000000');
+  });
+
 });
 
 describe('SdexProtocol – swap()', () => {
@@ -778,6 +873,36 @@ describe('SdexProtocol – aggregator integration (getSwapQuote is used by DexAg
     expect(Array.isArray(quote.path)).toBe(true);
   });
 
+  it('loses to Soroswap when higher SDEX impact reduces executable output', async () => {
+    const horizonMock = (protocol as any).horizonServer;
+    horizonMock.strictSendPaths.mockImplementation((_source: unknown, amount: string) => ({
+      call: jest.fn().mockResolvedValue({ records: [{
+        destination_amount: new BigNumber(amount).multipliedBy('0.09').toFixed(7), path: [],
+      }] }),
+    }));
+    const aggregator = new DexAggregatorService(mockConfig, {
+      getProtocol: async (config) => config.protocolId === 'sdex' ? protocol : {
+        initialize: async () => {},
+        getSwapQuote: async (tokenIn, tokenOut, amountIn) => ({
+          tokenIn, tokenOut, amountIn,
+          amountOut: new BigNumber(amountIn).multipliedBy('0.099').toFixed(7),
+          priceImpact: '1', minimumReceived: '0', path: [], validUntil: new Date(),
+        }),
+      },
+      aquariusAdapter: { fetchRoute: async () => { throw new Error('Unavailable'); } },
+    });
+
+    const sdexQuote = await protocol.getSwapQuote(XLM, USDC, '100');
+    expect(sdexQuote.priceImpact).toBe('10.0000000');
+    const sdexOnly = await aggregator.getSplitQuote(XLM, USDC, '100', [0, 100]);
+    expect(sdexOnly.routes[0].priceImpact).toBe(10);
+    const best = await aggregator.getBestQuote(XLM, USDC, '100');
+    expect(best.routes).toHaveLength(1);
+    expect(best.routes[0].venue).toBe('soroswap');
+    expect(best.totalAmountOut).toBe('9.9000000');
+    expect(best.routes[0].priceImpact).toBe(1);
+  });
+
   it('different amounts produce proportional quotes when Horizon returns scaled values', async () => {
     const horizonMock = (protocol as any).horizonServer;
 
@@ -790,7 +915,7 @@ describe('SdexProtocol – aggregator integration (getSwapQuote is used by DexAg
             destination_asset_code: 'USDC',
             destination_asset_issuer: ISSUER,
             destination_amount: '47.5000000',
-            path: [{ asset_type: 'native' }, { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: ISSUER }],
+            path: [],
           }],
         }),
       })
@@ -802,7 +927,7 @@ describe('SdexProtocol – aggregator integration (getSwapQuote is used by DexAg
             destination_asset_code: 'USDC',
             destination_asset_issuer: ISSUER,
             destination_amount: '95.0000000',
-            path: [{ asset_type: 'native' }, { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: ISSUER }],
+            path: [],
           }],
         }),
       });

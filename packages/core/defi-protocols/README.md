@@ -227,6 +227,17 @@ try {
 
 ### Main Methods
 
+#### SdexProtocol.getSwapQuote
+
+`getSwapQuote(tokenIn, tokenOut, amountIn, slippageTolerance?)` reports price
+impact as a percentage using a best-bid reference for direct paths or a small
+quote for the same multi-hop route. `slippageTolerance` is a fraction in
+`[0, 0.5]` (0.01 = 1%); it overrides `ProtocolConfig.slippageTolerance`, whose
+fallback is 1%. `minimumReceived` is rounded down to seven decimal places.
+Unavailable reference prices reject the quote instead of reporting zero impact.
+See the [SDEX quote guide](../../../docs/guides/sdex-quotes.md) for setup,
+examples, estimation limits, and the distinction between impact and slippage.
+
 #### DexAggregatorService
 
 `DexAggregatorService` compares Soroswap and SDEX quotes and can evaluate explicit split execution across both venues.
