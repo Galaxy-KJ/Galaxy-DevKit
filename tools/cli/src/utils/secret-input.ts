@@ -29,9 +29,11 @@ export interface SecretInputStream extends AsyncIterable<Buffer | string> {
 }
 
 /**
- * Read all of stdin and return its lines, with surrounding whitespace removed
- * from each line. Refuses to read from an interactive terminal, since that
- * would echo the secret on screen.
+ * Read all of stdin and return its lines. Each line keeps its exact content
+ * (only the line terminator is removed) and blank lines keep their position,
+ * so a missing value is reported instead of shifting the next line into its
+ * slot. Refuses to read from an interactive terminal, since that would echo
+ * the secret on screen.
  */
 export async function readStdinLines(
     stream: SecretInputStream = process.stdin as unknown as SecretInputStream
@@ -43,16 +45,19 @@ export async function readStdinLines(
         );
     }
 
-    const chunks: string[] = [];
+    // Join raw bytes before decoding so a multi-byte UTF-8 character split
+    // across chunks is not turned into replacement characters.
+    const buffers: Buffer[] = [];
     for await (const chunk of stream) {
-        chunks.push(typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
+        buffers.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
     }
+    const text = Buffer.concat(buffers).toString('utf8');
+    if (text.length === 0) return [];
 
-    return chunks
-        .join('')
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0);
+    const lines = text.split(/\r?\n/);
+    // A trailing newline ends the last line; it does not start a new one.
+    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+    return lines;
 }
 
 export interface StdinSecretsRequest {
@@ -80,12 +85,15 @@ export async function readSecretsFromStdin(
     let index = 0;
 
     if (request.secret) {
-        result.secret = lines[index++];
+        // Stellar secret keys never contain whitespace, so trimming is safe here.
+        result.secret = (lines[index++] ?? '').trim();
         if (!result.secret) throw new Error('--secret-stdin was set but no secret key was read from stdin');
     }
     if (request.password) {
-        result.password = lines[index++];
-        if (!result.password) {
+        // Passwords are used exactly as given: the env var and hidden-prompt
+        // paths keep surrounding spaces, so stdin must too.
+        result.password = lines[index++] ?? '';
+        if (result.password.length === 0) {
             throw new Error(
                 request.secret
                     ? '--password-stdin was set but no password was found on the second line of stdin'

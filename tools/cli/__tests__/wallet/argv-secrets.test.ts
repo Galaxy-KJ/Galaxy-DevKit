@@ -163,6 +163,27 @@ describe('wallet secrets are never read from argv', () => {
             expect(errors()).toMatch(/--password-stdin/);
             expect(await storage.walletExists('w')).toBe(false);
         });
+        it('refuses --password-stdin without --secret-stdin before reading stdin', async () => {
+            const { cmd, prompt } = loadCommand('import');
+            setStdin('pw-pw-pw-pw\n');
+
+            await cmd.parseAsync(['node', 'import', '--password-stdin', '--name', 'w']);
+
+            expect(prompt).not.toHaveBeenCalled();
+            expect(process.exit).toHaveBeenCalledWith(1);
+            expect(errors()).toMatch(/--password-stdin needs --secret-stdin/);
+        });
+
+        it('refuses stdin secrets without --name instead of opening an unanswerable name prompt', async () => {
+            const { cmd, prompt } = loadCommand('import');
+            setStdin(`${Keypair.random().secret()}\n`);
+
+            await cmd.parseAsync(['node', 'import', '--secret-stdin', '--no-encrypt']);
+
+            expect(prompt).not.toHaveBeenCalled();
+            expect(process.exit).toHaveBeenCalledWith(1);
+            expect(errors()).toMatch(/need --name/);
+        });
     });
 
     describe('wallet create', () => {
@@ -195,6 +216,17 @@ describe('wallet secrets are never read from argv', () => {
 
             expect(process.exit).not.toHaveBeenCalled();
             expect(lastJson()).toMatchObject({ success: true, encrypted: true });
+        });
+
+        it('refuses --password-stdin without --name instead of opening an unanswerable name prompt', async () => {
+            const { cmd, prompt } = loadCommand('create');
+            setStdin('pw-pw-pw-pw\n');
+
+            await cmd.parseAsync(['node', 'create', '--password-stdin']);
+
+            expect(prompt).not.toHaveBeenCalled();
+            expect(process.exit).toHaveBeenCalledWith(1);
+            expect(errors()).toMatch(/needs --name/);
         });
 
         it('falls back to the hidden password prompt', async () => {

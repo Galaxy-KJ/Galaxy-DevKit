@@ -242,7 +242,7 @@ function buildReusableExecutor(program: Command): (args: string[]) => Promise<vo
       temp.addCommand(cmd);
     }
     try {
-      await temp.parseAsync(['node', program.name(), ...args], { from: 'user' });
+      await temp.parseAsync(args, { from: 'user' });
     } catch (err: unknown) {
       const code = (err as Error & { code?: string }).code ?? '';
       if (code === 'commander.helpDisplayed' || code === 'commander.help') return;

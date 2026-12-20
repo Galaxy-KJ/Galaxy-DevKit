@@ -18,8 +18,25 @@ function fakeStdin(text: string, isTTY = false) {
 }
 
 describe('secret-input helpers', () => {
-    it('reads and trims non-empty lines from stdin', async () => {
-        await expect(readStdinLines(fakeStdin('  SABC  \r\n\nhunter22\n'))).resolves.toEqual(['SABC', 'hunter22']);
+    it('reads lines from stdin without trimming them or dropping blank ones', async () => {
+        await expect(readStdinLines(fakeStdin('  SABC  \r\n\nhunter22\n'))).resolves.toEqual(['  SABC  ', '', 'hunter22']);
+    });
+
+    it('decodes UTF-8 characters split across chunks', async () => {
+        const bytes = Buffer.from('abcdefgh\u00e9\n', 'utf8');
+        const stream = Readable.from([bytes.subarray(0, 9), bytes.subarray(9)]) as Readable & { isTTY?: boolean };
+        stream.isTTY = false;
+        await expect(readSecretsFromStdin({ password: true }, stream)).resolves.toEqual({ password: 'abcdefgh\u00e9' });
+    });
+
+    it('keeps surrounding whitespace in the password but trims the secret key', async () => {
+        await expect(readSecretsFromStdin({ secret: true, password: true }, fakeStdin('  SSECRET \n password123 \n')))
+            .resolves.toEqual({ secret: 'SSECRET', password: ' password123 ' });
+    });
+
+    it('reports a blank password line instead of shifting the next line into its slot', async () => {
+        await expect(readSecretsFromStdin({ secret: true, password: true }, fakeStdin('SSECRET\n\npassword123\n')))
+            .rejects.toThrow(/second line/);
     });
 
     it('refuses to read from an interactive terminal', async () => {

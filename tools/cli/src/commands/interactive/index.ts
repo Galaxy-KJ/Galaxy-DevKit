@@ -155,7 +155,7 @@ export async function launchInteractiveMode(
     tempProgram.exitOverride();
 
     try {
-      await tempProgram.parseAsync(['node', 'galaxy', ...args], { from: 'user' });
+      await tempProgram.parseAsync(args, { from: 'user' });
     } catch (error) {
       const err = error as Error & { code?: string };
       if (err.code === 'commander.helpDisplayed' || err.code === 'commander.help') {

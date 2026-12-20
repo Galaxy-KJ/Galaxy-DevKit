@@ -46,9 +46,29 @@ export const importWalletCommand = new Command('import')
                 throw new Error('Choose either --mainnet or --testnet, not both');
             }
 
+            const secretFromStdin = !!options.secretStdin;
+            const passwordFromStdin = !!options.passwordStdin && options.encrypt !== false;
+            // Reading stdin drains it, so any prompt after that could never be
+            // answered. Make sure nothing still needs a prompt before reading.
+            if (passwordFromStdin && !secretFromStdin) {
+                throw new Error(
+                    '--password-stdin needs --secret-stdin (secret key on the first line, password on the second), ' +
+                    'because stdin cannot also answer the secret key prompt'
+                );
+            }
+            if ((secretFromStdin || passwordFromStdin) && !options.name) {
+                throw new Error('--secret-stdin and --password-stdin need --name, because stdin cannot also answer the name prompt');
+            }
+            if (secretFromStdin && options.encrypt !== false && !passwordFromStdin && !process.env.GALAXY_WALLET_PASSWORD) {
+                throw new Error(
+                    'With --secret-stdin, also pass --password-stdin (password on the second line) ' +
+                    'or set GALAXY_WALLET_PASSWORD, or use --no-encrypt'
+                );
+            }
+
             const fromStdin = await readSecretsFromStdin({
-                secret: !!options.secretStdin,
-                password: !!options.passwordStdin && options.encrypt !== false,
+                secret: secretFromStdin,
+                password: passwordFromStdin,
             });
 
             // 1. Get secret key from stdin or a hidden prompt
@@ -76,7 +96,7 @@ export const importWalletCommand = new Command('import')
             let pair;
             try {
                 pair = Keypair.fromSecret(actualSecretKey);
-            } catch (e) {
+            } catch {
                 if (options.json) {
                     console.log(JSON.stringify({ error: 'Invalid secret key format' }));
                 } else {
@@ -137,13 +157,6 @@ export const importWalletCommand = new Command('import')
                             error: '--password-stdin or GALAXY_WALLET_PASSWORD is required in --json mode'
                         }));
                         process.exit(1);
-                    }
-                    if (options.secretStdin) {
-                        // stdin is already consumed, so an interactive prompt cannot work here.
-                        throw new Error(
-                            'With --secret-stdin, also pass --password-stdin (password on the second line) ' +
-                            'or set GALAXY_WALLET_PASSWORD, or use --no-encrypt'
-                        );
                     }
                     spinner.stop();
                     const answers = await inquirer.prompt([

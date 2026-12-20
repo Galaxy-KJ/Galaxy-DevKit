@@ -34,9 +34,14 @@ export const createWalletCommand = new Command('create')
                 throw new Error('Choose either --mainnet or --testnet, not both');
             }
 
-            const fromStdin = await readSecretsFromStdin({
-                password: !!options.passwordStdin && options.encrypt !== false,
-            });
+            const passwordFromStdin = !!options.passwordStdin && options.encrypt !== false;
+            // Reading stdin drains it, so any prompt after that could never be
+            // answered. Make sure nothing still needs a prompt before reading.
+            if (passwordFromStdin && !options.name) {
+                throw new Error('--password-stdin needs --name, because stdin cannot also answer the name prompt');
+            }
+
+            const fromStdin = await readSecretsFromStdin({ password: passwordFromStdin });
 
             // 1. Generate Keypair
             const pair = Keypair.random();
