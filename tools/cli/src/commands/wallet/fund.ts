@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import ora from 'ora';
 import { walletStorage } from '../../utils/wallet-storage.js';
+import { rethrowCommandExit } from '../../utils/command-runner.js';
 
 export const fundWalletCommand = new Command('fund')
     .description('Fund a testnet wallet using friendbot')
@@ -81,6 +82,8 @@ export const fundWalletCommand = new Command('fund')
             }
 
         } catch (error) {
+            // Inside the menu or REPL, process.exit() throws; it already reported the failure.
+            rethrowCommandExit(error);
             if (options.json) {
                 console.log(JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }));
             } else {

@@ -5,6 +5,7 @@ import Table from 'cli-table3';
 import { Horizon, StrKey } from '@stellar/stellar-sdk';
 import { walletStorage } from '../../utils/wallet-storage.js';
 import { resolveNetwork } from '@galaxy-kj/core-stellar-sdk';
+import { rethrowCommandExit } from '../../utils/command-runner.js';
 
 interface NormalizedBalance {
     asset: string;
@@ -112,6 +113,8 @@ export const balanceCommand = new Command('balance')
 
             console.log(table.toString());
         } catch (error) {
+            // Inside the menu or REPL, process.exit() throws; it already reported the failure.
+            rethrowCommandExit(error);
             if (options.json) {
                 console.log(JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }));
             } else {

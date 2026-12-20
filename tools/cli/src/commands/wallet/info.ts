@@ -3,6 +3,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import { walletStorage } from '../../utils/wallet-storage.js';
 import { Horizon } from '@stellar/stellar-sdk';
+import { rethrowCommandExit } from '../../utils/command-runner.js';
 
 interface WalletBalance {
     asset: string;
@@ -98,6 +99,8 @@ export const infoWalletCommand = new Command('info')
             }
 
         } catch (error) {
+            // Inside the menu or REPL, process.exit() throws; it already reported the failure.
+            rethrowCommandExit(error);
             if (options.json) {
                 console.log(JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }));
             } else {

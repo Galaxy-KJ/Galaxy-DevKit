@@ -17,6 +17,12 @@ import { AutocompleteManager, getAutocompleteManager, resetAutocompleteManager, 
 import { WorkflowManager, getWorkflowManager, resetWorkflowManager, runWorkflow, WORKFLOWS, listWorkflows } from './workflows.js';
 import { attachMenuCommand, runInteractiveMenus, ROOT_MENU } from './menus.js';
 import {
+  captureInitialCommandState,
+  isCommandExitError,
+  resetCommandState,
+  runWithoutProcessExit,
+} from '../../utils/command-runner.js';
+import {
   runPromptFlow,
   getPromptFlow,
   listPromptFlows,
@@ -149,16 +155,27 @@ export async function launchInteractiveMode(
     },
   });
 
+  // Record option defaults before the first run so each command starts clean.
+  captureInitialCommandState(program.commands);
+
   repl.setCommandExecutor(async (input: string) => {
     const args = parseCommandLine(input);
+    // Wallet commands are shared singletons: drop option values left over
+    // from the previous command before parsing this one.
+    resetCommandState(program.commands);
     const tempProgram = createTempProgram(program);
     tempProgram.exitOverride();
 
     try {
-      await tempProgram.parseAsync(args, { from: 'user' });
+      // A failing command must not end the REPL session.
+      await runWithoutProcessExit(() => tempProgram.parseAsync(args, { from: 'user' }));
     } catch (error) {
       const err = error as Error & { code?: string };
       if (err.code === 'commander.helpDisplayed' || err.code === 'commander.help') {
+        return;
+      }
+      // The command has already printed why it failed.
+      if (isCommandExitError(err)) {
         return;
       }
       if (err.code !== 'commander.executeSubCommandAsync') {

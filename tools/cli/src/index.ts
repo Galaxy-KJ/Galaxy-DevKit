@@ -35,6 +35,7 @@ import {
 
 // Import interactive fallback system
 import { isNonInteractive } from './utils/interactive-fallback.js';
+import { captureInitialCommandState, createReusableExecutor } from './utils/command-runner.js';
 
 const program = new Command();
 
@@ -184,7 +185,7 @@ async function runWithFallback(): Promise<void> {
         const flow = getPromptFlow(flowId);
         if (flow) {
           console.log(chalk.dim('\n  Missing required arguments — launching interactive prompts.\n'));
-          const executor = buildReusableExecutor(program);
+          const executor = createReusableExecutor(program);
           const result = await runPromptFlow(flow, executor);
           if (result.error) {
             console.error(chalk.red(`\n  ✖  Error: ${result.error.message}\n`));
@@ -225,34 +226,12 @@ function findLastParsedCommand(program: Command): Command | null {
   return last;
 }
 
-/**
- * Build a reusable executor that feeds argv into a fresh Commander instance
- * with all registered commands (same pattern as the menu system uses).
- */
-function buildReusableExecutor(program: Command): (args: string[]) => Promise<void> {
-  return async (args: string[]) => {
-    const temp = new Command();
-    temp.name(program.name());
-    temp.exitOverride();
-    temp.configureOutput({
-      writeOut: (str) => process.stdout.write(str),
-      writeErr: (str) => process.stderr.write(str),
-    });
-    for (const cmd of program.commands) {
-      temp.addCommand(cmd);
-    }
-    try {
-      await temp.parseAsync(args, { from: 'user' });
-    } catch (err: unknown) {
-      const code = (err as Error & { code?: string }).code ?? '';
-      if (code === 'commander.helpDisplayed' || code === 'commander.help') return;
-      throw err;
-    }
-  };
-}
-
 // Main execution
 async function main(): Promise<void> {
+  // Record every command's option defaults before anything is parsed, so the
+  // menu, the REPL and the prompt fallback can start each run from them.
+  captureInitialCommandState(program.commands);
+
   // `galaxy -i` and `--interactive` launch the guided menu — the experience
   // promised by the AC: "All major operations available through prompts".
   if (wantsGuidedMenu(process.argv)) {

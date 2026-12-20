@@ -48,9 +48,18 @@ describe('wallet secrets are never read from argv', () => {
     let logSpy: jest.SpiedFunction<typeof console.log>;
     let errSpy: jest.SpiedFunction<typeof console.error>;
 
+    // Counts how often a command starts reading stdin, so tests can prove a
+    // guard rejected the input before any of it was consumed.
+    let stdinReads = 0;
+
     function setStdin(text: string) {
         const stream = Readable.from([Buffer.from(text)]) as Readable & { isTTY?: boolean };
         stream.isTTY = false;
+        const iterate = stream[Symbol.asyncIterator].bind(stream);
+        (stream as any)[Symbol.asyncIterator] = () => {
+            stdinReads++;
+            return iterate();
+        };
         Object.defineProperty(process, 'stdin', { value: stream, configurable: true });
     }
 
@@ -64,6 +73,7 @@ describe('wallet secrets are never read from argv', () => {
 
     beforeEach(async () => {
         await fs.ensureDir(walletsDir);
+        stdinReads = 0;
         delete process.env.GALAXY_WALLET_PASSWORD;
         logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
         errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -172,6 +182,7 @@ describe('wallet secrets are never read from argv', () => {
             expect(prompt).not.toHaveBeenCalled();
             expect(process.exit).toHaveBeenCalledWith(1);
             expect(errors()).toMatch(/--password-stdin needs --secret-stdin/);
+            expect(stdinReads).toBe(0);
         });
 
         it('refuses stdin secrets without --name instead of opening an unanswerable name prompt', async () => {
@@ -183,6 +194,7 @@ describe('wallet secrets are never read from argv', () => {
             expect(prompt).not.toHaveBeenCalled();
             expect(process.exit).toHaveBeenCalledWith(1);
             expect(errors()).toMatch(/need --name/);
+            expect(stdinReads).toBe(0);
         });
     });
 
@@ -227,6 +239,7 @@ describe('wallet secrets are never read from argv', () => {
             expect(prompt).not.toHaveBeenCalled();
             expect(process.exit).toHaveBeenCalledWith(1);
             expect(errors()).toMatch(/needs --name/);
+            expect(stdinReads).toBe(0);
         });
 
         it('falls back to the hidden password prompt', async () => {

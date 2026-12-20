@@ -3,6 +3,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import Table from 'cli-table3';
 import { walletStorage } from '../../utils/wallet-storage.js';
+import { rethrowCommandExit } from '../../utils/command-runner.js';
 
 export const listWalletsCommand = new Command('list')
     .description('Show all configured wallets')
@@ -42,6 +43,8 @@ export const listWalletsCommand = new Command('list')
             }
 
         } catch (error) {
+            // Inside the menu or REPL, process.exit() throws; it already reported the failure.
+            rethrowCommandExit(error);
             if (options.json) {
                 console.log(JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }));
             } else {

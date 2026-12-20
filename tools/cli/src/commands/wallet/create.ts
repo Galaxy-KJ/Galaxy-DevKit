@@ -4,6 +4,7 @@ import ora from 'ora';
 import inquirer from 'inquirer';
 import { Keypair } from '@stellar/stellar-sdk';
 import { walletStorage } from '../../utils/wallet-storage.js';
+import { rethrowCommandExit } from '../../utils/command-runner.js';
 import { LEGACY_PASSWORD_OPTION_ERROR, readSecretsFromStdin } from '../../utils/secret-input.js';
 
 export const createWalletCommand = new Command('create')
@@ -152,6 +153,8 @@ export const createWalletCommand = new Command('create')
             }
 
         } catch (error) {
+            // Inside the menu or REPL, process.exit() throws; it already reported the failure.
+            rethrowCommandExit(error);
             if (options.json) {
                 console.log(JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }));
             } else {
