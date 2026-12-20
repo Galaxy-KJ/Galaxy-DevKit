@@ -174,9 +174,12 @@ export async function launchInteractiveMode(
       if (err.code === 'commander.helpDisplayed' || err.code === 'commander.help') {
         return;
       }
-      // The command has already printed why it failed.
+      // The command has already printed why it failed. A zero exit is a
+      // success; a nonzero one must still reach the REPL as a failure so the
+      // history records it, without printing the same message twice.
       if (isCommandExitError(err)) {
-        return;
+        if (err.exitCode === 0) return;
+        throw err;
       }
       if (err.code !== 'commander.executeSubCommandAsync') {
         throw error;

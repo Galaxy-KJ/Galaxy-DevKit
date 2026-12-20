@@ -18,9 +18,10 @@ import {
     runWithoutProcessExit,
 } from '../../src/utils/command-runner';
 
-jest.mock('ora', () => jest.fn(() => ({
+const spinnerStops: string[] = [];
+jest.mock('ora', () => jest.fn((text: string) => ({
     start: jest.fn().mockReturnThis(),
-    stop: jest.fn().mockReturnThis(),
+    stop: jest.fn(() => { spinnerStops.push(text); return undefined; }),
     succeed: jest.fn().mockReturnThis(),
     fail: jest.fn().mockReturnThis(),
     warn: jest.fn().mockReturnThis(),
@@ -173,6 +174,17 @@ describe('guided wallet create run twice in one session', () => {
         expect(plain.secretKey).toMatch(/^S/);
         expect(secure.secretKey).toBeUndefined();
         expect(JSON.stringify(secure)).not.toMatch(/"S[A-Z2-7]{55}"/);
+    });
+
+    it('stops the spinner when an intercepted exit returns to the session', async () => {
+        const { program } = loadProgram();
+        const execute = createReusableExecutor(program, { interactive: true });
+        spinnerStops.length = 0;
+
+        await execute(['wallet', 'create', '--name', 'spindup', '--no-encrypt', '--json']);
+        await execute(['wallet', 'create', '--name', 'spindup', '--no-encrypt', '--json']).catch(() => {});
+
+        expect(spinnerStops.length).toBeGreaterThan(0);
     });
 
     it('keeps the session going when a wallet already exists', async () => {

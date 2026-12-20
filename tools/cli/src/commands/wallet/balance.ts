@@ -122,5 +122,8 @@ export const balanceCommand = new Command('balance')
                 if (error instanceof Error) console.error(chalk.red(error.message));
             }
             process.exit(1);
+        } finally {
+            // An intercepted exit returns to the session; never leave the spinner running.
+            spinner.stop();
         }
     });

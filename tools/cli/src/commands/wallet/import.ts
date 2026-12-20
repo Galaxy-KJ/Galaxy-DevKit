@@ -219,5 +219,8 @@ export const importWalletCommand = new Command('import')
                 }
             }
             process.exit(1);
+        } finally {
+            // An intercepted exit returns to the session; never leave the spinner running.
+            spinner.stop();
         }
     });

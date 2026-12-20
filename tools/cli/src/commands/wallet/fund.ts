@@ -93,5 +93,8 @@ export const fundWalletCommand = new Command('fund')
                 }
             }
             process.exit(1);
+        } finally {
+            // An intercepted exit returns to the session; never leave the spinner running.
+            spinner.stop();
         }
     });

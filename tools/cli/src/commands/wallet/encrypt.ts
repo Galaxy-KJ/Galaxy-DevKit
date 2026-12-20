@@ -103,5 +103,8 @@ export const encryptWalletCommand = new Command('encrypt')
             }
             process.exit(1);
             return;
+        } finally {
+            // An intercepted exit returns to the session; never leave the spinner running.
+            spinner.stop();
         }
     });
