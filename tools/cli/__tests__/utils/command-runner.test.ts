@@ -182,8 +182,13 @@ describe('guided wallet create run twice in one session', () => {
         spinnerStops.length = 0;
 
         await execute(['wallet', 'create', '--name', 'spindup', '--no-encrypt', '--json']);
-        await execute(['wallet', 'create', '--name', 'spindup', '--no-encrypt', '--json']).catch(() => {});
+        // Ignore the successful attempt's own cleanup; only the failed run proves the finally block runs.
+        spinnerStops.length = 0;
 
+        const err = await execute(['wallet', 'create', '--name', 'spindup', '--no-encrypt', '--json']).catch(e => e);
+
+        expect(isCommandExitError(err)).toBe(true);
+        expect((err as CommandExitError).exitCode).toBe(1);
         expect(spinnerStops.length).toBeGreaterThan(0);
     });
 
