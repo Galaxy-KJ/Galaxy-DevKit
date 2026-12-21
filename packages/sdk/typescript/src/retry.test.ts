@@ -31,6 +31,36 @@ describe('parseRetryAfter', () => {
   test.each([null, '', '-1', '1.5', 'soon', 'Mon, 99 Foo 2026'])('ignores %j', value => {
     expect(parseRetryAfter(value, now)).toBeUndefined();
   });
+
+  test('rejects a digit run that overflows to Infinity', () => {
+    // Number('1'.repeat(309)) is Infinity, and retryAfterMs reaches callers.
+    expect(parseRetryAfter('1'.repeat(309), now)).toBeUndefined();
+    // Finite, but finite * 1000 is not.
+    expect(parseRetryAfter(`1${'0'.repeat(306)}`, now)).toBeUndefined();
+    expect(parseRetryAfter('9'.repeat(15), now)).toBe(Number('9'.repeat(15)) * 1000);
+  });
+
+  test.each([
+    'May 1',
+    'Thu, 01 Jan 2026',
+    '2026-01-01T00:00:30Z',
+    'January 1, 2026 00:00:30 GMT',
+    'Thu, 01 Jan 2026 00:00:30',
+    'Xyz, 01 Jan 2026 00:00:30 GMT',
+    'Thu, 32 Jan 2026 00:00:30 GMT',
+    'Thu, 30 Feb 2026 00:00:30 GMT',
+    'Thu, 01 Jan 2026 25:00:30 GMT',
+  ])('rejects %j, which is not an HTTP date', value => {
+    // Date.parse accepts several of these; RFC 9110 does not.
+    expect(parseRetryAfter(value, now)).toBeUndefined();
+  });
+
+  test('accepts all three RFC 9110 date formats as UTC', () => {
+    expect(parseRetryAfter('Thu, 01 Jan 2026 00:00:30 GMT', now)).toBe(30_000);
+    expect(parseRetryAfter('Thursday, 01-Jan-26 00:00:30 GMT', now)).toBe(30_000);
+    // asctime carries no zone, so it must still be read as UTC.
+    expect(parseRetryAfter('Thu Jan  1 00:00:30 2026', now)).toBe(30_000);
+  });
 });
 
 describe('HttpClient retries', () => {
@@ -129,6 +159,32 @@ describe('HttpClient retries', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     await jest.advanceTimersByTimeAsync(1);
     await assertion;
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  test('does not retry a 401 whose body cannot be read', async () => {
+    const { client, fetcher } = setup({ retry: { baseDelayMs: 0 } });
+    // A broken body stream rejects with TypeError, which would otherwise be
+    // classified as a connection failure and retried.
+    fetcher.mockImplementation(async () => {
+      const response = failure(401);
+      jest.spyOn(response, 'text').mockRejectedValue(new TypeError('network error'));
+      return response;
+    });
+    await expect(client.defi.soroswap.getQuote(quote)).rejects.toMatchObject({ status: 401 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  test('still retries a 503 whose body cannot be read', async () => {
+    const { client, fetcher } = setup({ retry: { maxRetries: 1, baseDelayMs: 0 } });
+    fetcher
+      .mockImplementationOnce(async () => {
+        const response = failure(503);
+        jest.spyOn(response, 'text').mockRejectedValue(new TypeError('network error'));
+        return response;
+      })
+      .mockImplementationOnce(async () => json({ ok: true }));
+    await expect(client.defi.soroswap.getQuote(quote)).resolves.toMatchObject({ ok: true });
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 

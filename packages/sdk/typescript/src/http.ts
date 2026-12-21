@@ -23,15 +23,75 @@ export class GalaxyTransportError extends Error {
 const MAX_TIMER_MS = 2_147_483_647;
 const DEFAULT_RETRY: Required<RetryOptions> = { maxRetries: 2, baseDelayMs: 500, maxDelayMs: 10_000 };
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH = '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)';
+const TIME = '(\\d{2}):(\\d{2}):(\\d{2})';
+/** `Sun, 06 Nov 1994 08:49:37 GMT` — the only form a sender may use. */
+const IMF_FIXDATE = new RegExp(`^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\\d{2}) ${MONTH} (\\d{4}) ${TIME} GMT$`);
+/** `Sunday, 06-Nov-94 08:49:37 GMT` — obsolete, but recipients must accept it. */
+const RFC850_DATE = new RegExp(
+  `^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\\d{2})-${MONTH}-(\\d{2}) ${TIME} GMT$`
+);
+/** `Sun Nov  6 08:49:37 1994` — asctime, day space-padded, no zone (always UTC). */
+const ASCTIME_DATE = new RegExp(`^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) ${MONTH} ([ \\d]\\d) ${TIME} (\\d{4})$`);
+
+/**
+ * Parse one of the three date formats RFC 9110 allows, as UTC.
+ *
+ * `Date.parse` is not a substitute. It accepts a great deal that is not an
+ * HTTP date (`May 1` among them), it reads asctime as local time because that
+ * form carries no zone, and its handling of RFC 850's two-digit year is
+ * implementation-defined. So each form is matched explicitly and built with
+ * `Date.UTC`. Returns undefined for anything else.
+ */
+function parseHttpDate(value: string): number | undefined {
+  let day: string, month: string, year: string, hour: string, minute: string, second: string;
+
+  const imf = IMF_FIXDATE.exec(value);
+  const rfc850 = imf ? null : RFC850_DATE.exec(value);
+  const asctime = imf || rfc850 ? null : ASCTIME_DATE.exec(value);
+
+  if (imf) [, day, month, year, hour, minute, second] = imf;
+  else if (rfc850) [, day, month, year, hour, minute, second] = rfc850;
+  else if (asctime) [, month, day, hour, minute, second, year] = asctime;
+  else return undefined;
+
+  let fullYear = Number(year);
+  if (rfc850) {
+    // RFC 9110: a two-digit year more than 50 years ahead is the most recent
+    // past year with those digits.
+    const century = Math.floor(new Date().getUTCFullYear() / 100) * 100;
+    fullYear += century;
+    if (fullYear - new Date().getUTCFullYear() > 50) fullYear -= 100;
+  }
+
+  const dayNumber = Number(day.trim());
+  const hours = Number(hour);
+  const minutes = Number(minute);
+  const seconds = Number(second);
+  // Reject impossible times outright; a bad day-of-month is caught by the
+  // round-trip below, which rolls 31 February over into March.
+  if (hours > 23 || minutes > 59 || seconds > 60) return undefined;
+
+  const monthIndex = MONTHS.indexOf(month);
+  const timestamp = Date.UTC(fullYear, monthIndex, dayNumber, hours, minutes, Math.min(seconds, 59));
+  const parsed = new Date(timestamp);
+  if (parsed.getUTCMonth() !== monthIndex || parsed.getUTCDate() !== dayNumber) return undefined;
+  return timestamp;
+}
+
 /** Parse `Retry-After` as delta-seconds or an HTTP date. Returns milliseconds from `now`, or undefined if invalid. */
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
   if (value === null) return undefined;
   const trimmed = value.trim();
-  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
-  // An HTTP date always names its weekday and month; this also rejects bare or signed numbers.
-  if (!/[a-z]/i.test(trimmed)) return undefined;
-  const date = Date.parse(trimmed);
-  return Number.isNaN(date) ? undefined : Math.max(0, date - now);
+  if (/^\d+$/.test(trimmed)) {
+    // A long enough run of digits overflows to Infinity, which would reach
+    // callers through GalaxyApiError.retryAfterMs.
+    const milliseconds = Number(trimmed) * 1000;
+    return Number.isFinite(milliseconds) ? milliseconds : undefined;
+  }
+  const date = parseHttpDate(trimmed);
+  return date === undefined ? undefined : Math.max(0, date - now);
 }
 
 /** Network errors, timeouts, 408, 429 and 5xx may succeed on a later attempt. */
@@ -138,8 +198,25 @@ export class HttpClient {
         method, headers: { ...headers }, body,
         signal: controller.signal, redirect: 'error', credentials: 'omit',
       });
-      const text = await response.text();
       const retryAfterMs = response.ok ? undefined : parseRetryAfter(response.headers.get('retry-after'));
+      let text: string;
+      try {
+        text = await response.text();
+      } catch {
+        // A broken body stream surfaces as TypeError, which isTransient()
+        // would otherwise read as a connection failure and retry, even on a
+        // 401. Carry the status so retry eligibility follows the response
+        // rather than the read failure.
+        if (!response.ok) {
+          throw new GalaxyApiError(
+            response.status,
+            'HTTP_ERROR',
+            `Galaxy API request failed (${response.status}); its body could not be read`,
+            retryAfterMs
+          );
+        }
+        throw new GalaxyTransportError('INVALID_RESPONSE', 'Galaxy API response body could not be read');
+      }
       let data: unknown;
       try { data = JSON.parse(text); } catch {
         if (!response.ok) throw new GalaxyApiError(response.status, 'HTTP_ERROR', `Galaxy API request failed (${response.status})`, retryAfterMs);

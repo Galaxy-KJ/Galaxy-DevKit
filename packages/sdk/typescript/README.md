@@ -91,8 +91,9 @@ destinations. Transient failures are retried as described in
 - Timeouts abort the request and throw `GalaxyTransportError('TIMEOUT')`.
   `timeoutMs` applies to each attempt.
 - Caller aborts and network errors propagate. Timers/listeners are cleaned up.
-- `GalaxyApiError.retryAfterMs` holds the server's `Retry-After` wait, when it
-  sent a valid one, so callers can schedule their own retry after giving up.
+- `GalaxyApiError.retryAfterMs` holds the server's `Retry-After` wait, when one
+  was sent and could be read, so callers can schedule their own retry after
+  giving up. See the note on cross-origin requests under Retries.
 - Supply `fetch` in the constructor to inject an HTTP implementation for tests.
 
 ## Retries
@@ -120,10 +121,18 @@ What is retried:
 | `POST` without `idempotencyKey` | Never, because the server might apply it twice |
 
 Other `4xx` responses and non-JSON successful responses are never retried. When
-a retried response has a valid `Retry-After` header (seconds or an HTTP date),
-the client waits that long instead of the backoff, capped at `maxDelayMs`. After
-the last attempt the client throws that attempt's error. Aborting the caller's
-`signal` stops a pending backoff right away and rejects with the abort reason.
+a retried response has a valid `Retry-After` header (delta-seconds, or one of
+the three date formats RFC 9110 allows), the client waits that long instead of
+the backoff, capped at `maxDelayMs`. Anything else in that header is ignored
+and the backoff is used. After the last attempt the client throws that
+attempt's error. Aborting the caller's `signal` stops a pending backoff right
+away and rejects with the abort reason.
+
+In a browser, `Retry-After` is only readable on a **cross-origin** response if
+the server lists it in `Access-Control-Expose-Headers`. Without that the header
+is hidden from the page, `retryAfterMs` is `undefined`, and the client falls
+back to jittered backoff. Nothing breaks, but a server asking for a specific
+wait will not get it. This does not apply to same-origin requests or to Node.
 
 ```ts
 // Safe to retry: the server sees one supply operation per key.
