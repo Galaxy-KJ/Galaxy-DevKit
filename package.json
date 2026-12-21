@@ -87,6 +87,7 @@
     "@blend-capital/blend-sdk": {
       "@stellar/stellar-sdk": "^14.6.1"
     },
+    "cross-spawn": "^7.1.1",
     "diff": "^8.0.1",
     "handlebars": "^4.7.10",
     "shell-quote": "^1.9.0",
@@ -110,7 +111,7 @@
     "tmp": "^0.2.6",
     "ws": "^8.21.0",
     "yaml": "^2.8.3",
-    "vite": "^6.4.3",
+    "vite": "^6.4.6",
     "eslint": {
       "minimatch": "^3.1.3"
     },
