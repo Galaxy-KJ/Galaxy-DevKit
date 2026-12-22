@@ -53,8 +53,9 @@ and `Content-Type` in their CORS configuration.
 
 ## Available API
 
-All methods return promises, accept a final optional `{ signal: AbortSignal }`,
-and return the REST JSON unchanged. Decimal amounts are strings. JSON dates stay
+All methods return promises, accept a final optional
+`{ signal?: AbortSignal, idempotencyKey?: string }`, and return the REST JSON
+unchanged. Decimal amounts are strings. JSON dates stay
 strings. Types describe the current wire contract, not runtime schema validation.
 
 | Method | Request | Response |
@@ -81,14 +82,69 @@ settlement from it. The SDK preserves this existing wire format.
 `apiKey` is sent in `x-api-key`, never in a URL. Base URLs may include a proxy
 prefix, but cannot include user credentials, queries or fragments. Cookies are
 omitted and redirects rejected, so credentials are not forwarded to redirect
-destinations. Requests are not automatically retried, including mutations.
+destinations. Transient failures are retried as described in
+[Retries](#retries); mutations are retried only with an idempotency key.
 
 - HTTP failures throw `GalaxyApiError` with `status`, `code` and message. JSON
   error codes/messages are preserved; non-JSON HTTP errors retain their status.
 - Non-JSON successful responses throw `GalaxyTransportError('INVALID_RESPONSE')`.
 - Timeouts abort the request and throw `GalaxyTransportError('TIMEOUT')`.
+  `timeoutMs` applies to each attempt.
 - Caller aborts and network errors propagate. Timers/listeners are cleaned up.
+- `GalaxyApiError.retryAfterMs` holds the server's `Retry-After` wait, when one
+  was sent and could be read, so callers can schedule their own retry after
+  giving up. See the note on cross-origin requests under Retries.
 - Supply `fetch` in the constructor to inject an HTTP implementation for tests.
+
+## Retries
+
+The client retries transient failures with exponential backoff and full jitter.
+Defaults:
+
+```ts
+const client = new GalaxyClient({
+  baseUrl: 'http://127.0.0.1:3000',
+  retry: {
+    maxRetries: 2, // extra attempts after the first; 0 turns retries off
+    baseDelayMs: 500, // attempt n waits a random time in [0, baseDelayMs * 2^n)
+    maxDelayMs: 10_000, // cap for every wait, including Retry-After
+  },
+});
+```
+
+What is retried:
+
+| Request | Retried on |
+| --- | --- |
+| `GET` | Network errors, timeouts, `408`, `429` and `5xx` |
+| `POST` with `idempotencyKey` | The same cases. The key is sent as `Idempotency-Key` on every attempt |
+| `POST` without `idempotencyKey` | Never, because the server might apply it twice |
+
+Other `4xx` responses and non-JSON successful responses are never retried. When
+a retried response has a valid `Retry-After` header (delta-seconds, or one of
+the three date formats RFC 9110 allows), the client waits that long instead of
+the backoff, capped at `maxDelayMs`. Anything else in that header is ignored
+and the backoff is used. After the last attempt the client throws that
+attempt's error. Aborting the caller's `signal` stops a pending backoff right
+away and rejects with the abort reason.
+
+In a browser, `Retry-After` is only readable on a **cross-origin** response if
+the server lists it in `Access-Control-Expose-Headers`. Without that the header
+is hidden from the page, `retryAfterMs` is `undefined`, and the client falls
+back to jittered backoff. Nothing breaks, but a server asking for a specific
+wait will not get it. This does not apply to same-origin requests or to Node.
+
+```ts
+// Safe to retry: the server sees one supply operation per key.
+const unsigned = await client.defi.blend.supply(
+  { asset: 'XLM', amount: '10', signerPublicKey },
+  { idempotencyKey: crypto.randomUUID(), signal },
+);
+```
+
+The REST server must honor `Idempotency-Key` for a retried `POST` to be safe.
+Cross-origin servers must also allow `Idempotency-Key` in their CORS
+configuration.
 
 ## Explicitly unavailable
 
