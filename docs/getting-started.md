@@ -48,7 +48,7 @@ Use WebAuthn in the browser. Use a custom credential backend in tests, Node.js, 
 ```ts
 import { Networks } from '@stellar/stellar-sdk';
 import { SmartWalletService } from '@galaxy-kj/core-wallet';
-import { SessionKeyManager } from '@galaxy-kj/core-wallet/auth/session/SessionKeyManager';
+import { SessionKeyManager } from '@galaxy-kj/core-wallet-auth';
 
 const webAuthnProvider = {
   rpId: window.location.hostname,

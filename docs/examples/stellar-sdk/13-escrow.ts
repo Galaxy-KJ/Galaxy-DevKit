@@ -16,8 +16,8 @@ import {
   createTwoPartyEscrow,
   unconditional,
   beforeAbsoluteTime,
-} from '@galaxy/core-stellar-sdk';
-import { TransactionBuilder, BASE_FEE } from '@stellar/stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
+import { Account, TransactionBuilder, BASE_FEE } from '@stellar/stellar-sdk';
 
 const networkConfig: NetworkConfig = {
   network: 'testnet',
@@ -55,7 +55,7 @@ async function main() {
 
   // Build and submit transaction
   const escrowAccount = await service.getAccountInfo(escrowWallet.publicKey);
-  const txBuilder = new TransactionBuilder(escrowAccount, {
+  const txBuilder = new TransactionBuilder(new Account(escrowAccount.accountId, escrowAccount.sequence), {
     fee: BASE_FEE,
     networkPassphrase: networkConfig.passphrase,
   });

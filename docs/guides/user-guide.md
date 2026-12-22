@@ -30,7 +30,7 @@ cd tools/cli && npm run build && npm link
 
 ### Option 2: Install CLI Globally (Published Package)
 ```bash
-npm install -g @galaxy/cli
+npm install -g @galaxy-kj/cli
 ```
 
 ### Verify Installation
@@ -44,28 +44,24 @@ galaxy help
 ### Option 1: Use APIs (For Developers)
 
 ```bash
-# Install SDK
-npm install @galaxy/sdk-typescript
+# The REST SDK is built from this repository (not published to npm yet)
+npm run build --workspace @galaxy-kj/sdk-typescript
+```
 
-# Use in your code
-import { GalaxySDK } from '@galaxy/sdk-typescript';
+```typescript
+import { GalaxyClient } from '@galaxy-kj/sdk-typescript';
 
-const galaxy = new GalaxySDK({
+const galaxy = new GalaxyClient({
+  baseUrl: 'http://127.0.0.1:3000', // Galaxy REST server root
   apiKey: 'your-api-key',
-  network: 'testnet'
+  network: 'testnet',
 });
 
-// Create wallet
-const wallet = await galaxy.wallets.create({
-  userId: 'user123'
-});
-
-// Send payment
-await galaxy.payments.send({
-  from: wallet.publicKey,
-  to: 'destination-address',
-  amount: '10',
-  asset: 'XLM'
+// Best route for a swap across Soroswap, SDEX and Aquarius
+const quote = await galaxy.defi.aggregator.getQuote({
+  assetIn: 'XLM',
+  assetOut: 'USDC:<issuer-address>',
+  amountIn: '10',
 });
 ```
 
@@ -180,31 +176,30 @@ ws.onmessage = (event) => {
 
 #### TypeScript SDK
 ```typescript
-import { GalaxySDK } from '@galaxy/sdk-typescript';
+import { GalaxyClient } from '@galaxy-kj/sdk-typescript';
 
-const galaxy = new GalaxySDK({
+const galaxy = new GalaxyClient({
+  baseUrl: 'http://127.0.0.1:3000', // Galaxy REST server root
   apiKey: 'your-api-key',
-  network: 'testnet'
+  network: 'testnet',
 });
 
-// Create wallet
-const wallet = await galaxy.wallets.create({
-  userId: 'user123'
+// Best route for a swap across Soroswap, SDEX and Aquarius
+const quote = await galaxy.defi.aggregator.getQuote({
+  assetIn: 'XLM',
+  assetOut: 'USDC:<issuer-address>',
+  amountIn: '10',
 });
 
-// Send payment
-const payment = await galaxy.payments.send({
-  from: wallet.publicKey,
-  to: 'destination-address',
+// Unsigned Blend supply transaction; sign it with the user's wallet
+const unsigned = await galaxy.defi.blend.supply({
+  asset: 'XLM',
   amount: '10',
-  asset: 'XLM'
-});
-
-// Subscribe to updates
-galaxy.websocket.subscribe('wallet:wallet123', (update) => {
-  console.log('Wallet updated:', update);
+  signerPublicKey: 'G...',
 });
 ```
+
+The REST SDK covers the DeFi endpoints (Blend, Soroswap and the aggregator). It does not create wallets or send payments: `galaxy.wallets.available` is `false`. Use `galaxy wallet create` and `galaxy wallet send` from the CLI for those. See the [SDK README](../../packages/sdk/typescript/README.md) for every method.
 
 #### Python SDK
 ```python
@@ -229,28 +224,7 @@ payment = galaxy.payments.send(
 )
 ```
 
-#### JavaScript SDK
-```javascript
-import { GalaxySDK } from '@galaxy/sdk-javascript';
-
-const galaxy = new GalaxySDK({
-  apiKey: 'your-api-key',
-  network: 'testnet'
-});
-
-// Create wallet
-const wallet = await galaxy.wallets.create({
-  userId: 'user123'
-});
-
-// Send payment
-const payment = await galaxy.payments.send({
-  from: wallet.publicKey,
-  to: 'destination-address',
-  amount: '10',
-  asset: 'XLM'
-});
-```
+The TypeScript SDK also works from plain JavaScript (ESM or CommonJS).
 
 ## 🛠️ Using CLI
 
@@ -563,28 +537,10 @@ galaxy dev
 ```
 
 **Using APIs:**
-```typescript
-import { GalaxySDK } from '@galaxy/sdk-typescript';
-
-const galaxy = new GalaxySDK({
-  apiKey: 'your-api-key',
-  network: 'testnet'
-});
-
-// Create wallet
-const wallet = await galaxy.wallets.create({
-  userId: 'user123'
-});
-
-// Send payment
-const payment = await galaxy.payments.send({
-  from: wallet.publicKey,
-  to: 'destination-address',
-  amount: '10',
-  asset: 'XLM'
-});
-
-console.log('Payment sent:', payment.hash);
+```bash
+# The REST SDK does not create wallets or send payments yet; use the CLI
+galaxy wallet create --name alice
+galaxy wallet send alice <destination-address> 10 XLM
 ```
 
 ### Example 2: DeFi Trading Platform
@@ -745,8 +701,8 @@ export const NFTMarketplace: React.FC = () => {
 #### 1. CLI Not Found
 ```bash
 # Reinstall CLI
-npm uninstall -g @galaxy/cli
-npm install -g @galaxy/cli
+npm uninstall -g @galaxy-kj/cli
+npm install -g @galaxy-kj/cli
 galaxy help
 ```
 

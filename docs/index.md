@@ -98,7 +98,7 @@ Perfect for developers who want to create full-stack Stellar applications from s
 ### Install CLI
 
 ```bash
-npm install -g @galaxy/cli
+npm install -g @galaxy-kj/cli
 ```
 
 ### Create Project
@@ -112,17 +112,23 @@ galaxy dev
 ### Use APIs
 
 ```typescript
-import { GalaxySDK } from '@galaxy/sdk-typescript';
+import { GalaxyClient } from '@galaxy-kj/sdk-typescript';
 
-const galaxy = new GalaxySDK({
+const galaxy = new GalaxyClient({
+  baseUrl: 'http://127.0.0.1:3000', // Galaxy REST server root
   apiKey: 'your-api-key',
   network: 'testnet',
 });
 
-const wallet = await galaxy.wallets.create({
-  userId: 'user123',
+// Best route for a swap across Soroswap, SDEX and Aquarius
+const quote = await galaxy.defi.aggregator.getQuote({
+  assetIn: 'XLM',
+  assetOut: 'USDC:<issuer-address>',
+  amountIn: '10',
 });
 ```
+
+The REST SDK covers the DeFi endpoints (Blend, Soroswap and the aggregator). It does not create wallets or send payments: `galaxy.wallets.available` is `false`. Use `galaxy wallet create` and `galaxy wallet send` from the CLI for those. See the [SDK README](../packages/sdk/typescript/README.md) for every method.
 
 ## 🔗 External Resources
 
