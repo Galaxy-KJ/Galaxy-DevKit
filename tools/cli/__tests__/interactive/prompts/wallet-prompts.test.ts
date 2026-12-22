@@ -4,7 +4,7 @@
  * Verifies:
  *   - registry contains every expected flow
  *   - validators reject invalid input and accept good input
- *   - conditional `when` only triggers password prompts when --encrypt is on
+ *   - secrets (secret key, password) never end up in the forwarded argv
  *   - buildArgs emits commands matching the actual Commander signature
  *   - destructive flows (send) are flagged so the runner shows confirm gate
  */
@@ -58,53 +58,44 @@ describe('createWalletFlow', () => {
     expect(step.validate?.('good-name_1')).toBe(true);
   });
 
-  it('rejects passwords shorter than 8 chars', () => {
-    const step = findStep(createWalletFlow, 'password');
-    expect(step.validate?.('short')).toBe('Password must be at least 8 characters');
-    expect(step.validate?.('longenough')).toBe(true);
+  it('never collects the password itself (the command prompts for it, hidden)', () => {
+    expect(createWalletFlow.steps.find((s) => s.name === 'password')).toBeUndefined();
   });
 
-  it('only prompts for password when encrypt is true', () => {
-    const step = findStep(createWalletFlow, 'password');
-    expect(step.when?.({ encrypt: true })).toBe(true);
-    expect(step.when?.({ encrypt: false })).toBe(false);
-  });
-
-  it('buildArgs emits --encrypt + --password when encrypting on testnet', () => {
+  it('buildArgs keeps secrets out of argv and relies on default encryption', () => {
     const args = createWalletFlow.buildArgs({
       name: 'dev',
       network: 'testnet',
       encrypt: true,
-      password: 'supersecret',
     });
-    expect(args).toEqual([
-      'wallet', 'create', '--name', 'dev', '--testnet', '--encrypt', '--password', 'supersecret',
-    ]);
+    expect(args).toEqual(['wallet', 'create', '--name', 'dev', '--testnet']);
+    expect(args).not.toContain('--password');
   });
 
-  it('buildArgs emits --mainnet and omits --encrypt when disabled', () => {
+  it('buildArgs emits --mainnet and --no-encrypt when encryption is disabled', () => {
     const args = createWalletFlow.buildArgs({
       name: 'prod',
       network: 'mainnet',
       encrypt: false,
     });
-    expect(args).toEqual(['wallet', 'create', '--name', 'prod', '--mainnet']);
+    expect(args).toEqual(['wallet', 'create', '--name', 'prod', '--mainnet', '--no-encrypt']);
   });
 });
 
 describe('importWalletFlow', () => {
-  it('passes the secret key as the first positional argument', () => {
+  it('never puts the secret key or password in argv', () => {
+    expect(importWalletFlow.steps.find((s) => s.name === 'secretKey')).toBeUndefined();
+    expect(importWalletFlow.steps.find((s) => s.name === 'password')).toBeUndefined();
     const args = importWalletFlow.buildArgs({
       name: 'imported',
       secretKey: 'SABCDEF',
       network: 'testnet',
       encrypt: false,
+      password: 'supersecret',
     });
-    expect(args[0]).toBe('wallet');
-    expect(args[1]).toBe('import');
-    expect(args[2]).toBe('SABCDEF');
-    expect(args).toContain('--name');
-    expect(args).toContain('imported');
+    expect(args).toEqual(['wallet', 'import', '--name', 'imported', '--testnet', '--no-encrypt']);
+    expect(args).not.toContain('SABCDEF');
+    expect(args).not.toContain('supersecret');
   });
 
   it('summary hides the secret key', () => {
