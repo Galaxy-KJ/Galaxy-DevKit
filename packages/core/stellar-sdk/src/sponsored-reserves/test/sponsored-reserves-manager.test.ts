@@ -18,16 +18,7 @@ const mockServer = {
   claimableBalances: jest.fn(),
   offers: jest.fn(),
 };
-const mockRpcServer = { getLedgerEntries: jest.fn() };
-const mockLedgerEntry = {
-  ext: () => ({
-    switch: () => ({ name: 'ledgerEntryExtensionV1' }),
-    v1: () => ({
-      sponsoringId: () => ({ ed25519: () => new Uint8Array(32) }),
-    }),
-  }),
-  data: () => ({ data: () => ({ dataName: () => 'profile' }) }),
-};
+const mockFetch = jest.fn();
 
 jest.mock('@stellar/stellar-sdk', () => ({
   Keypair: {
@@ -41,8 +32,7 @@ jest.mock('@stellar/stellar-sdk', () => ({
     })),
     fromPublicKey: jest.fn(key => ({
       publicKey: jest.fn(() => key),
-      xdrAccountId: jest.fn(() => ({ accountId: key })),
-    })),
+      })),
   },
   StrKey: {
     isValidEd25519PublicKey: jest.fn(key => key.startsWith('G') && key.length > 40),
@@ -104,12 +94,6 @@ jest.mock('@stellar/stellar-sdk', () => ({
     })),
   })),
   Horizon: { Server: jest.fn(() => mockServer) },
-  rpc: { Server: jest.fn(() => mockRpcServer) },
-  xdr: {
-    LedgerKey: { data: jest.fn(key => key) },
-    LedgerKeyData: jest.fn(options => options),
-    LedgerEntry: { fromXDR: jest.fn(() => mockLedgerEntry) },
-  },
   BASE_FEE: '100',
   Claimant: {
     predicateUnconditional: jest.fn(() => ({ type: 'unconditional' })),
@@ -133,7 +117,8 @@ describe('SponsoredReservesManager', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     manager = new SponsoredReservesManager(mockNetworkConfig);
-    mockRpcServer.getLedgerEntries.mockResolvedValue({ entries: [] });
+    mockFetch.mockReset();
+    (global as any).fetch = mockFetch;
 
     mockServer.feeStats.mockResolvedValue({
       max_fee: { mode: '100' },
@@ -465,30 +450,94 @@ describe('SponsoredReservesManager', () => {
       expect(entries.every(e => e.entryType === 'trustline')).toBe(true);
     });
 
-    it('should resolve data-entry sponsorship through RPC ledger entries', async () => {
+    it('resolves data-entry sponsorship from Horizon\'s account data endpoint', async () => {
       mockServer.loadAccount.mockResolvedValue({
         sponsor: undefined,
         balances: [],
         signers: [],
-        data_attr: { profile: 'encoded-value' },
+        data_attr: { profile: 'ZW5jb2RlZA==', 'self paid': 'MQ==', removed: 'MA==' },
       });
-      mockRpcServer.getLedgerEntries.mockResolvedValue({ entries: [{ xdr: 'mock-xdr' }] });
+      // Real Horizon response shapes: { value, sponsor? }, and 404 for a missing key.
+      mockFetch.mockImplementation(async (url: string) => {
+        if (url.endsWith('/data/profile')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              value: 'ZW5jb2RlZA==',
+              sponsor: 'GSPONSORXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+            }),
+          };
+        }
+        if (url.endsWith('/data/self%20paid')) {
+          return { ok: true, status: 200, json: async () => ({ value: 'MQ==' }) };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      });
 
       const entries = await manager.getSponsoredEntries(
         'GSPONSOREDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
         { entryType: 'data' }
       );
 
-      expect(entries).toEqual([expect.objectContaining({
+      expect(entries).toEqual([{
         entryType: 'data',
         sponsor: 'GSPONSORXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+        sponsoredAccount: 'GSPONSOREDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
         entryId: 'GSPONSOREDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX:profile',
-      })]);
-      expect(mockRpcServer.getLedgerEntries).toHaveBeenCalledTimes(1);
+        details: { name: 'profile', value: 'ZW5jb2RlZA==' },
+      }]);
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+      expect(mockFetch.mock.calls[0][0]).toBe(
+        'https://horizon-testnet.stellar.org/accounts/GSPONSOREDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/data/profile'
+      );
+    });
+
+    it('surfaces a Horizon error from the data endpoint', async () => {
+      mockServer.loadAccount.mockResolvedValue({
+        sponsor: undefined,
+        balances: [],
+        signers: [],
+        data_attr: { profile: 'ZW5jb2RlZA==' },
+      });
+      mockFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({}) });
+
+      await expect(manager.getSponsoredEntries(
+        'GSPONSOREDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+        { entryType: 'data' }
+      )).rejects.toThrow(/HTTP 503/);
     });
   });
 
   describe('getEntriesSponsoredBy', () => {
+    it('stops paging at an empty page even when Horizon still provides next()', async () => {
+      const emptyPage: any = { records: [] };
+      emptyPage.next = jest.fn().mockResolvedValue(emptyPage);
+      const firstPage = {
+        records: [{
+          account_id: 'GSPONSOREDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+          sponsor: 'GSPONSORXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+          balances: [],
+          signers: [],
+          data_attr: {},
+        }],
+        next: jest.fn().mockResolvedValue(emptyPage),
+      };
+      mockServer.accounts.mockReturnValue({
+        sponsor: jest.fn().mockReturnThis(),
+        call: jest.fn().mockResolvedValue(firstPage),
+      });
+
+      const entries = await manager.getEntriesSponsoredBy(
+        'GSPONSORXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+        { entryType: 'account' }
+      );
+
+      expect(entries).toHaveLength(1);
+      expect(firstPage.next).toHaveBeenCalledTimes(1);
+      expect(emptyPage.next).not.toHaveBeenCalled();
+    });
+
     it('collects sponsored accounts from all Horizon pages and honors query options', async () => {
       const secondPage = {
         records: [{
@@ -510,7 +559,7 @@ describe('SponsoredReservesManager', () => {
         next: jest.fn().mockResolvedValue(secondPage),
       };
       const queryBuilder = {
-        forSponsor: jest.fn().mockReturnThis(),
+        sponsor: jest.fn().mockReturnThis(),
         call: jest.fn().mockResolvedValue(firstPage),
       };
       mockServer.accounts.mockReturnValue(queryBuilder);
@@ -525,10 +574,12 @@ describe('SponsoredReservesManager', () => {
         }
       );
 
+      // Sorted ascending, GSPONSORED2… comes first; the cursor points at it,
+      // so the next (and, with limit 1, only) entry is GSPONSOREDX….
       expect(entries).toHaveLength(1);
-      expect(entries[0].sponsoredAccount).toBe('GSPONSORED2XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX');
+      expect(entries[0].sponsoredAccount).toBe('GSPONSOREDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX');
       expect(firstPage.next).toHaveBeenCalledTimes(1);
-      expect(queryBuilder.forSponsor).toHaveBeenCalledWith(
+      expect(queryBuilder.sponsor).toHaveBeenCalledWith(
         'GSPONSORXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX'
       );
       expect(queryBuilder.call).toHaveBeenCalledTimes(1);
@@ -537,7 +588,7 @@ describe('SponsoredReservesManager', () => {
     it('applies one cursor to combined account and claimable-balance results', async () => {
       const sponsoredAccount = 'GSPONSOREDXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX';
       mockServer.accounts.mockReturnValue({
-        forSponsor: jest.fn().mockReturnThis(),
+        sponsor: jest.fn().mockReturnThis(),
         call: jest.fn().mockResolvedValue({
           records: [{
             account_id: sponsoredAccount,
