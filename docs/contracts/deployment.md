@@ -4,21 +4,21 @@ This guide walks through building and deploying the smart wallet contracts to St
 
 ## Prerequisites
 
-- Rust toolchain with `wasm32-unknown-unknown`
+- Rust toolchain with the `wasm32v1-none` target (pinned in `packages/contracts/rust-toolchain.toml`)
 - Stellar CLI with Soroban support
 - A funded Stellar testnet account configured in the local CLI
 - Access to the repository root
 
 ## Build
 
-From `packages/contracts/smart-wallet-account`:
+The contracts are members of the Cargo workspace in `packages/contracts`. From `packages/contracts/smart-wallet-account`:
 
 ```bash
-cargo build --target wasm32-unknown-unknown
-stellar contract build
+stellar contract build --package smart-wallet-account-wallet
+stellar contract build --package smart-wallet-account-factory
 ```
 
-The workspace script currently uses `stellar contract build` and writes the WASM artifacts consumed by `scripts/deploy.sh`.
+This writes the WASM artifacts consumed by `scripts/deploy.sh` to the shared `packages/contracts/target/wasm32v1-none/release/` directory. `scripts/deploy.sh` runs these builds itself.
 
 ## Environment Setup
 
