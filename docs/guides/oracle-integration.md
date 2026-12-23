@@ -33,7 +33,7 @@ This guide explains how the three Oracle layers in Galaxy DevKit fit together: *
 
 ### Supported assets (CoinGecko source)
 
-`XLM`, `BTC`, `ETH`, `USDC`, `USDT`, `SOL`, `ADA`, `DOT`, `AVAX`, `LINK`, `UNI`, `ATOM`, `DOGE`, `MATIC`, `LTC`, `BCH`, `XRP`, `ALGO`, `NEAR` and more — see `CoinGeckoSource` for the full mapping.
+`XLM`, `BTC`, `ETH`, `USDC`, `USDT`, `SOL`, `ADA`, `DOT`, `AVAX`, `LINK`, `UNI`, `ATOM`, `DOGE`, `MATIC`, `LTC`, `BCH`, `XRP`, `ALGO`, `NEAR`, `XNO` and more — see `CoinGeckoSource` for the full mapping.
 
 ### Quickstart
 
