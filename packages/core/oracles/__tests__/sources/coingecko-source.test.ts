@@ -137,6 +137,19 @@ describe('CoinGeckoSource', () => {
                expect(fetchSpy).not.toHaveBeenCalled();
           });
 
+          it('maps XNO (Nano) to the CoinGecko coin id "nano"', async () => {
+               fetchSpy.mockResolvedValueOnce(makeOkResponse(makeCgResponse('nano', 0.9)));
+
+               const result = await source.getPrice('XNO/USD');
+
+               expect(fetchSpy).toHaveBeenCalledWith(
+                    expect.stringContaining('ids=nano'),
+                    expect.any(Object),
+               );
+               expect(result.symbol).toBe('XNO');
+               expect(result.price).toBe(0.9);
+          });
+
           it('throws when the API returns a non-ok response', async () => {
                fetchSpy.mockResolvedValueOnce({
                     ok: false,
