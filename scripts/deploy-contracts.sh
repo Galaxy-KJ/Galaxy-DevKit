@@ -65,16 +65,17 @@ DEPLOY_OUTPUT_FILE="${DEPLOY_OUTPUT_FILE:-$REPO_ROOT/scripts/.deploy-output.json
 SKIP_BUILD="${SKIP_BUILD:-0}"
 
 CONTRACTS_DIR="$REPO_ROOT/packages/contracts"
+# Every contract is a member of the packages/contracts Cargo workspace, which
+# builds all of them into this one shared target directory.
+WASM_DIR="$CONTRACTS_DIR/target/wasm32v1-none/release"
 
-# Each row: <key>:<contract-dir>:<wasm-relative-path>
-# The smart-wallet-account workspace produces two WASMs (factory + wallet),
-# the others are single-package crates that build straight to <crate>.wasm.
+# Each row: <key>:<wasm-file in $WASM_DIR>
 CONTRACTS=(
-  "smart_wallet_factory:smart-wallet-account:target/wasm32v1-none/release/smart_wallet_account_factory.wasm"
-  "smart_wallet_wallet:smart-wallet-account:target/wasm32v1-none/release/smart_wallet_account_wallet.wasm"
-  "smart_swap:smart-swap:target/wasm32v1-none/release/smart_swap.wasm"
-  "security_limits:security-limits:target/wasm32v1-none/release/security_limits.wasm"
-  "price_oracle:price-oracle:target/wasm32v1-none/release/price_oracle.wasm"
+  "smart_wallet_factory:smart_wallet_account_factory.wasm"
+  "smart_wallet_wallet:smart_wallet_account_wallet.wasm"
+  "smart_swap:smart_swap.wasm"
+  "security_limits:security_limits.wasm"
+  "price_oracle:price_oracle.wasm"
 )
 
 # ── Pre-flight checks ────────────────────────────────────────────────────────
@@ -93,15 +94,8 @@ build_all() {
     return 0
   fi
 
-  log "Building all contracts under $CONTRACTS_DIR"
-  for entry in "${CONTRACTS[@]}"; do
-    IFS=':' read -r _ dir _ <<<"$entry"
-    local target="$CONTRACTS_DIR/$dir"
-    [[ -d "$target" ]] || { error "Missing contract dir: $target"; exit 1; }
-
-    log "  → stellar contract build ($dir)"
-    ( cd "$target" && stellar contract build )
-  done
+  log "Building all contracts in the workspace at $CONTRACTS_DIR"
+  ( cd "$CONTRACTS_DIR" && stellar contract build )
   ok "Build complete"
 }
 
@@ -154,8 +148,8 @@ PY
 
 # ── Deploy a single contract ─────────────────────────────────────────────────
 deploy_one() {
-  local key="$1" dir="$2" wasm_rel="$3"
-  local wasm_path="$CONTRACTS_DIR/$dir/$wasm_rel"
+  local key="$1" wasm_file="$2"
+  local wasm_path="$WASM_DIR/$wasm_file"
 
   if [[ ! -f "$wasm_path" ]]; then
     error "WASM not found for $key: $wasm_path"
@@ -200,8 +194,8 @@ main() {
   manifest_init
 
   for entry in "${CONTRACTS[@]}"; do
-    IFS=':' read -r key dir wasm <<<"$entry"
-    deploy_one "$key" "$dir" "$wasm"
+    IFS=':' read -r key wasm <<<"$entry"
+    deploy_one "$key" "$wasm"
   done
 
   ok "All contracts deployed. Manifest written to $DEPLOY_OUTPUT_FILE"

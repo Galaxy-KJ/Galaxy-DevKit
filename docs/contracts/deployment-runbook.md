@@ -11,10 +11,11 @@ Step-by-step operational runbook for deploying the `smart-wallet-account` factor
 ### Tools
 
 ```bash
-# Rust toolchain with wasm target
-rustup target add wasm32-unknown-unknown
+# Rust: packages/contracts/rust-toolchain.toml pins the version and the
+# wasm32v1-none target; rustup installs them on the first cargo command there.
+rustup --version
 
-# Stellar CLI (includes Soroban support) — v21+
+# Stellar CLI (includes Soroban support) — v22+, which builds for wasm32v1-none
 cargo install --locked stellar-cli --features opt
 
 # Verify
@@ -89,23 +90,21 @@ stellar keys show fee-sponsor
 
 ## Step 2 — Build the contracts
 
-From the repository root:
+The contracts are members of the Cargo workspace in `packages/contracts`, which builds every contract into the shared `packages/contracts/target` directory. Run this step and the commands in the steps below from there:
 
 ```bash
-cd packages/contracts/smart-wallet-account
+cd packages/contracts
 
-# Build all contracts in the workspace (wallet + factory)
-cargo build --target wasm32-unknown-unknown --release
-
-# Or use the Stellar CLI build command (writes to target/wasm32-unknown-unknown/release/)
-stellar contract build
+# Build the wallet and factory contracts
+stellar contract build --package smart-wallet-account-wallet
+stellar contract build --package smart-wallet-account-factory
 ```
 
 Expected output files:
 
 ```
-target/wasm32-unknown-unknown/release/smart_wallet_account.wasm
-target/wasm32-unknown-unknown/release/factory.wasm
+target/wasm32v1-none/release/smart_wallet_account_wallet.wasm
+target/wasm32v1-none/release/smart_wallet_account_factory.wasm
 ```
 
 ---
@@ -117,7 +116,7 @@ The wallet WASM must be uploaded first. The factory stores its hash so it can de
 ```bash
 # Upload wallet WASM — note the returned WASM hash
 WALLET_WASM_HASH=$(stellar contract upload \
-  --wasm target/wasm32-unknown-unknown/release/smart_wallet_account.wasm \
+  --wasm target/wasm32v1-none/release/smart_wallet_account_wallet.wasm \
   --source deployer \
   --network testnet)
 
@@ -133,7 +132,7 @@ Save `WALLET_WASM_HASH` to `.env.local`.
 ```bash
 # Deploy the factory contract
 FACTORY_CONTRACT_ID=$(stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/factory.wasm \
+  --wasm target/wasm32v1-none/release/smart_wallet_account_factory.wasm \
   --source deployer \
   --network testnet)
 
@@ -285,12 +284,12 @@ Before deploying to mainnet, complete every item:
 
 ```bash
 stellar contract upload \
-  --wasm target/wasm32-unknown-unknown/release/smart_wallet_account.wasm \
+  --wasm target/wasm32v1-none/release/smart_wallet_account_wallet.wasm \
   --source deployer \
   --network mainnet
 
 stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/factory.wasm \
+  --wasm target/wasm32v1-none/release/smart_wallet_account_factory.wasm \
   --source deployer \
   --network mainnet
 

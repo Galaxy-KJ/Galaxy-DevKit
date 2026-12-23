@@ -889,9 +889,9 @@ galaxy help
 ### 4. Contract Development (Rust)
 
 ```bash
-cd packages/contracts/smart-swap
-cargo build --target wasm32-unknown-unknown --release
-stellar contract deploy --wasm target/wasm32-unknown-unknown/release/smart_swap.wasm --network testnet
+cd packages/contracts   # Cargo workspace: every contract builds into ./target
+stellar contract build --package smart-swap
+stellar contract deploy --wasm target/wasm32v1-none/release/smart_swap.wasm --network testnet
 ```
 
 ## 🎨 Code Style Guidelines
@@ -1025,10 +1025,10 @@ export class BlendProtocol extends BaseProtocol {
 ### Adding a new smart contract
 
 1. Create contract directory: `packages/contracts/[contract-name]/`
-2. Add `Cargo.toml` with Soroban dependencies
+2. Add `Cargo.toml` with Soroban dependencies, and add the directory to `members` in `packages/contracts/Cargo.toml`
 3. Implement contract in `src/lib.rs`
 4. Add tests in `src/test.rs`
-5. Build: `cargo build --target wasm32-unknown-unknown --release`
+5. Build from `packages/contracts`: `stellar contract build --package [contract-name]` (writes `target/wasm32v1-none/release/[contract_name].wasm`)
 6. Deploy to testnet for testing
 
 ### Extending the automation engine

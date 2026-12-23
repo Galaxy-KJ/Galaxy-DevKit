@@ -15,6 +15,7 @@ import {
 } from '@stellar/stellar-sdk';
 import { walletStorage } from '../../utils/wallet-storage.js';
 import { resolveNetwork } from '@galaxy-kj/core-stellar-sdk';
+import { rethrowCommandExit } from '../../utils/command-runner.js';
 
 function horizonUrl(network: 'testnet' | 'mainnet'): string {
     return resolveNetwork(network).horizonUrl;
@@ -225,6 +226,8 @@ export const sendCommand = new Command('send')
                 console.log();
             }
         } catch (error: any) {
+            // Inside the menu or REPL, process.exit() throws; it already reported the failure.
+            rethrowCommandExit(error);
             // Surface Horizon validation errors (e.g. op_underfunded, op_no_trust) when present.
             const horizonErr = error?.response?.data?.extras?.result_codes;
             const detail = horizonErr
@@ -238,5 +241,8 @@ export const sendCommand = new Command('send')
                 console.error(chalk.red(detail));
             }
             process.exit(1);
+        } finally {
+            // An intercepted exit returns to the session; never leave the spinner running.
+            spinner.stop();
         }
     });

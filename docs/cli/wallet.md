@@ -74,8 +74,10 @@ galaxy wallet create [options]
 - `--testnet` - Use Stellar testnet (default)
 - `--mainnet` - Use Stellar mainnet
 - `--no-encrypt` - Store the secret key as plaintext (not recommended)
-- `--password <password>` - Password for encryption, or set `GALAXY_WALLET_PASSWORD` (required in `--json` mode unless `--no-encrypt` is set)
+- `--password-stdin` - Read the encryption password from stdin. Otherwise set `GALAXY_WALLET_PASSWORD`, or answer the hidden prompt. One of the first two is required in `--json` mode unless `--no-encrypt` is set
 - `--json` - Output result as JSON
+
+> The password is never accepted as a command-line argument: argv leaks to shell history, `ps` output and CI logs. `--password <password>` was removed and now exits with an error pointing to these options.
 
 **Examples:**
 
@@ -89,8 +91,11 @@ galaxy wallet create --name my-wallet
 # Create with encrypted-at-rest secret (default; prompts for password)
 galaxy wallet create --name vault
 
-# Same, non-interactive
-galaxy wallet create --name vault --password "correcthorsebattery" --json
+# Same, non-interactive (password from a secret manager / CI secret)
+printf '%s' "$WALLET_PASSWORD" | galaxy wallet create --name vault --password-stdin --json
+
+# Or via the environment
+GALAXY_WALLET_PASSWORD="$WALLET_PASSWORD" galaxy wallet create --name vault --json
 
 # Create mainnet wallet
 galaxy wallet create --name prod-wallet --mainnet
@@ -123,37 +128,39 @@ Import an existing wallet using its secret key.
 
 **Syntax:**
 ```bash
-galaxy wallet import [secret-key] [options]
+galaxy wallet import [options]
 ```
 
-**Arguments:**
-- `secret-key` - Stellar secret key (will prompt if not provided)
+The secret key is read from a hidden prompt, or from stdin with `--secret-stdin`. It is never accepted as a command-line argument, because argv leaks to shell history, `ps` output and CI logs. `galaxy wallet import S...` now exits with an error that explains the safe options. If you ran it that way before, treat that key as exposed and remove it from your shell history.
 
 **Options:**
 - `-n, --name <name>` - Wallet name (will prompt if not provided)
 - `--testnet` - Use Stellar testnet (default)
 - `--mainnet` - Use Stellar mainnet
 - `--no-encrypt` - Store the secret key as plaintext (not recommended)
-- `--password <password>` - Password for encryption, or set `GALAXY_WALLET_PASSWORD` (required in `--json` mode unless `--no-encrypt` is set)
+- `--secret-stdin` - Read the secret key from stdin (first line). Required in `--json` mode
+- `--password-stdin` - Read the encryption password from stdin. With `--secret-stdin`, the password is the second line. Otherwise set `GALAXY_WALLET_PASSWORD`, or answer the hidden prompt. When the secret comes from stdin and encryption is on, use `--password-stdin` or `GALAXY_WALLET_PASSWORD`
 - `--json` - Output result as JSON
+
+`--password <password>` was removed and now exits with an error.
 
 **Examples:**
 
 ```bash
-# Import with all parameters
-galaxy wallet import SXXXXXX... --name imported-wallet
+# Interactive import (hidden prompts for the secret key and password)
+galaxy wallet import --name imported-wallet
 
-# Import and encrypt at rest in one go (default; prompts for password)
-galaxy wallet import --name imported
+# Scripts / CI: secret from stdin, password from the environment
+echo "$SECRET" | GALAXY_WALLET_PASSWORD="$PW" galaxy wallet import --secret-stdin --name imported
 
-# Interactive import (prompts for secret)
-galaxy wallet import
+# Secret and password both from stdin (one per line)
+printf '%s\n%s\n' "$SECRET" "$PW" | galaxy wallet import --secret-stdin --password-stdin --name prod-wallet --mainnet --json
 
-# Import mainnet wallet with JSON output
-galaxy wallet import SXXXXXX... --name prod-wallet --mainnet --json
+# Disposable dev wallet, plaintext
+echo "$SECRET" | galaxy wallet import --secret-stdin --name scratch --no-encrypt
 ```
 
-**Security Note:** When entering secret keys interactively, they are masked for security.
+**Security Note:** Secret keys and passwords entered interactively are masked. `--secret-stdin` and `--password-stdin` refuse to read from a terminal, so the value is never echoed.
 
 ---
 
@@ -711,7 +718,7 @@ Encrypted wallet files have shape:
 }
 ```
 
-Commands that need the secret (`wallet send`, etc.) prompt for the password on demand; in `--json` mode pass `--password`.
+Commands that need the secret (`wallet send`, etc.) prompt for the password on demand; in `--json` mode pass `--password`. `wallet create` and `wallet import` take the password only from a hidden prompt, `--password-stdin` or `GALAXY_WALLET_PASSWORD`.
 
 ### Security Best Practices
 

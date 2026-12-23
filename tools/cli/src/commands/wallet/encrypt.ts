@@ -3,6 +3,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import inquirer from 'inquirer';
 import { walletStorage } from '../../utils/wallet-storage.js';
+import { rethrowCommandExit } from '../../utils/command-runner.js';
 
 export const encryptWalletCommand = new Command('encrypt')
     .description('Encrypt an existing plaintext wallet with a password')
@@ -92,6 +93,8 @@ export const encryptWalletCommand = new Command('encrypt')
                 console.log(chalk.gray(`  Path: ${walletStorage.getWalletPath(name)}`));
             }
         } catch (error) {
+            // Inside the menu or REPL, process.exit() throws; it already reported the failure.
+            rethrowCommandExit(error);
             if (options.json) {
                 console.log(JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }));
             } else {
@@ -100,5 +103,8 @@ export const encryptWalletCommand = new Command('encrypt')
             }
             process.exit(1);
             return;
+        } finally {
+            // An intercepted exit returns to the session; never leave the spinner running.
+            spinner.stop();
         }
     });

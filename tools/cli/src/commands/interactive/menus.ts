@@ -12,6 +12,7 @@ import inquirer from 'inquirer';
 import chalk from 'chalk';
 import { Command } from 'commander';
 import { getPromptFlow, runPromptFlow } from './prompts/index.js';
+import { createReusableExecutor, isCommandExitError } from '../../utils/command-runner.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -577,24 +578,15 @@ export function attachMenuCommand(program: Command): void {
     .description('Start guided interactive menu (recommended for new users)')
     .action(async () => {
       // executor receives a structured string[] — no splitting or quoting needed
+      // Each run gets fresh option state, and a failing command reports its
+      // error and returns to the menu instead of ending the session.
+      const execute = createReusableExecutor(program, { interactive: true });
       await runInteractiveMenus(async (args: string[]) => {
-        // Commander v12 has no .clone() — rebuild a temp instance and
-        // re-attach registered sub-commands so existing handlers run unchanged.
-        const temp = new Command();
-        temp.name(program.name());
-        temp.exitOverride();
-        temp.configureOutput({
-          writeOut: (str) => process.stdout.write(str),
-          writeErr: (str) => process.stderr.write(str),
-        });
-        for (const cmd of program.commands) {
-          temp.addCommand(cmd);
-        }
         try {
-          await temp.parseAsync(['node', program.name(), ...args], { from: 'user' });
+          await execute(args);
         } catch (err: unknown) {
-          const code = (err as Error & { code?: string }).code ?? '';
-          if (code === 'commander.helpDisplayed' || code === 'commander.help') return;
+          // The command has already printed why it failed.
+          if (isCommandExitError(err)) return;
           throw err;
         }
       });
