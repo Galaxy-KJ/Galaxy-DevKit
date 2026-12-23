@@ -256,7 +256,7 @@ jobs:
 
       - name: Check for critical vulnerabilities only
         run: |
-          AUDIT_RESULT=$(npm audit --audit-level=critical --json)
+          AUDIT_RESULT=$(npm audit --audit-level=critical --json || true)
           CRITICAL_VULN=$(echo $AUDIT_RESULT | jq '.metadata.vulnerabilities.critical // 0')
 
           if [ "$CRITICAL_VULN" -gt 0 ]; then
