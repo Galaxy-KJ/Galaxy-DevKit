@@ -29,6 +29,7 @@ To build the wasm, follow the toolchain steps in [`../vesting/README.md`](../ves
 | `queue_transaction(target, fn_name, args, eta) -> BytesN<32>` | admin | Queues the call and returns its hash. Requires `now + min_delay <= eta <= now + MAXIMUM_DELAY`. |
 | `execute_transaction(tx_hash) -> Val` | admin | Runs the call if `eta <= now <= eta + grace_period`, and returns what the target returned. |
 | `revoke_transaction(tx_hash)` | admin | Cancels a queued call. |
+| `set_admin(new_admin)` | admin | Replaces the admin. |
 | `get_queued_transaction(tx_hash) -> Option<QueuedTransaction>` | none | The queued call, or `None` if it was never queued, or was executed or cancelled. |
 | `is_executed(tx_hash) -> bool` | none | Whether the call was executed. |
 | `hash_transaction(target, fn_name, args, eta) -> BytesN<32>` | none | The hash `queue_transaction` returns for these values. |
@@ -46,6 +47,7 @@ If the target call fails, the whole `execute_transaction` invocation is rolled b
 | `("queued", tx_hash)` | `(target, fn_name, args, eta)` |
 | `("executed", tx_hash)` | `(target, fn_name)` |
 | `("cancelled", tx_hash)` | `(target, fn_name)` |
+| `("admin_changed", old_admin)` | `(old_admin, new_admin)` |
 
 ## Errors
 

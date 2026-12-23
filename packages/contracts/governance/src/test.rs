@@ -1,4 +1,6 @@
 use soroban_sdk::{
+    testutils::{storage::Instance as _, Address as _, Events as _, Ledger},
+    token, Address, Env, FromVal, String, Symbol, Val, Vec,
     testutils::{storage::Instance as _, Address as _, Ledger},
     token, Address, Env, String,
 };
@@ -10,6 +12,30 @@ use crate::{
 
 const VOTING_PERIOD_SECS: u64 = DEFAULT_VOTING_PERIOD_SECS;
 
+/// Events published by `contract` whose first topic is `name`.
+fn events_named(env: &Env, contract: &Address, name: &str) -> Vec<(Vec<Val>, Val)> {
+    let mut out = Vec::new(env);
+    let expected = Symbol::new(env, name);
+    for (c, topics, data) in env.events().all().iter() {
+        if &c == contract
+            && Symbol::from_val(env, &topics.get(0).unwrap()) == expected
+        {
+            out.push_back((topics, data));
+        }
+    }
+    out
+}
+
+fn setup() -> (Env, GovernanceContractClient<'static>) {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register_contract(None, GovernanceContract);
+    let client = GovernanceContractClient::new(&env, &contract_id);
+
+    // Initialize the contract
+    let admin = Address::generate(&env);
+    let token = Address::generate(&env);
+    client.initialize(&admin, &token, &VOTING_PERIOD_SECS, &1_000);
 /// Test token: minting goes through the Stellar Asset admin client, transfers
 /// and approvals through the SEP-41 client.
 struct TestToken<'a> {
@@ -43,15 +69,23 @@ impl TestToken<'_> {
     }
 }
 
+fn mint(env: &Env, token_client: &token::Client, to: &Address, amount: &i128) {
+    token::StellarAssetClient::new(env, &token_client.address).mint(to, amount);
+}
+
+fn setup_with_token() -> (Env, GovernanceContractClient<'static>, token::Client<'static>) {
 /// Approval expiry far enough out to survive the TTL tests' ledger jumps.
 const LONG_EXPIRY: u32 = 3 * INSTANCE_TTL_EXTEND;
 
 fn setup_with_token() -> (Env, GovernanceContractClient<'static>, TestToken<'static>) {
     let env = Env::default();
+    env.ledger().with_mut(|li| li.sequence_number = 100);
     env.mock_all_auths();
 
     // Register a mock token contract
     let admin = Address::generate(&env);
+    let token_id = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let token_client = token::Client::new(&env, &token_id);
     let token_id = env
         .register_stellar_asset_contract_v2(admin.clone())
         .address();
@@ -71,6 +105,14 @@ fn setup_with_token() -> (Env, GovernanceContractClient<'static>, TestToken<'sta
     // Initialize the contract with the token
     client.initialize(&admin, &token_id, &VOTING_PERIOD_SECS, &1_000);
 
+    // Keep the test token alive across the long ledger jumps in the TTL
+    // tests, just like the contract's own instance is kept alive.
+    env.as_contract(&token_id, || {
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_TTL_EXTEND, INSTANCE_TTL_EXTEND)
+    });
+
     (env, client, token_client)
 }
 
@@ -82,10 +124,10 @@ fn test_lock_and_propose() {
     let proposer = Address::generate(&env);
 
     // Mint tokens to proposer
-    token_client.mint(&proposer, &500);
+    mint(&env, &token_client, &proposer, &500);
 
     // Approve contract to spend tokens
-    token_client.approve(&proposer, &client.address, &500, &100);
+    token_client.approve(&proposer, &client.address, &500, &1_000_000);
 
     client.lock_tokens(&proposer, &500);
 
@@ -110,14 +152,14 @@ fn test_vote_for_and_against() {
     let voter_b = Address::generate(&env);
 
     // Mint tokens
-    token_client.mint(&proposer, &100);
-    token_client.mint(&voter_a, &800);
-    token_client.mint(&voter_b, &400);
+    mint(&env, &token_client, &proposer, &100);
+    mint(&env, &token_client, &voter_a, &800);
+    mint(&env, &token_client, &voter_b, &400);
 
     // Approve contract to spend tokens
-    token_client.approve(&proposer, &client.address, &100, &100);
-    token_client.approve(&voter_a, &client.address, &800, &100);
-    token_client.approve(&voter_b, &client.address, &400, &100);
+    token_client.approve(&proposer, &client.address, &100, &1_000_000);
+    token_client.approve(&voter_a, &client.address, &800, &1_000_000);
+    token_client.approve(&voter_b, &client.address, &400, &1_000_000);
 
     client.lock_tokens(&proposer, &100);
     client.lock_tokens(&voter_a, &800);
@@ -142,12 +184,12 @@ fn test_full_lifecycle_passes() {
     let executor = Address::generate(&env);
 
     // Mint tokens
-    token_client.mint(&proposer, &100);
-    token_client.mint(&voter, &2_000);
+    mint(&env, &token_client, &proposer, &100);
+    mint(&env, &token_client, &voter, &2_000);
 
     // Approve contract to spend tokens
-    token_client.approve(&proposer, &client.address, &100, &100);
-    token_client.approve(&voter, &client.address, &2_000, &100);
+    token_client.approve(&proposer, &client.address, &100, &1_000_000);
+    token_client.approve(&voter, &client.address, &2_000, &1_000_000);
 
     client.lock_tokens(&proposer, &100);
     client.lock_tokens(&voter, &2_000);
@@ -180,14 +222,14 @@ fn test_full_lifecycle_rejected_low_approval() {
     let voter_against = Address::generate(&env);
 
     // Mint tokens
-    token_client.mint(&proposer, &100);
-    token_client.mint(&voter_for, &400);
-    token_client.mint(&voter_against, &700);
+    mint(&env, &token_client, &proposer, &100);
+    mint(&env, &token_client, &voter_for, &400);
+    mint(&env, &token_client, &voter_against, &700);
 
     // Approve contract to spend tokens
-    token_client.approve(&proposer, &client.address, &100, &100);
-    token_client.approve(&voter_for, &client.address, &400, &100);
-    token_client.approve(&voter_against, &client.address, &700, &100);
+    token_client.approve(&proposer, &client.address, &100, &1_000_000);
+    token_client.approve(&voter_for, &client.address, &400, &1_000_000);
+    token_client.approve(&voter_against, &client.address, &700, &1_000_000);
 
     client.lock_tokens(&proposer, &100);
     client.lock_tokens(&voter_for, &400);
@@ -215,12 +257,12 @@ fn test_full_lifecycle_rejected_below_quorum() {
     let voter = Address::generate(&env);
 
     // Mint tokens
-    token_client.mint(&proposer, &100);
-    token_client.mint(&voter, &100);
+    mint(&env, &token_client, &proposer, &100);
+    mint(&env, &token_client, &voter, &100);
 
     // Approve contract to spend tokens
-    token_client.approve(&proposer, &client.address, &100, &100);
-    token_client.approve(&voter, &client.address, &100, &100);
+    token_client.approve(&proposer, &client.address, &100, &1_000_000);
+    token_client.approve(&voter, &client.address, &100, &1_000_000);
 
     client.lock_tokens(&proposer, &100);
     client.lock_tokens(&voter, &100);
@@ -257,8 +299,8 @@ fn test_vote_without_lock_panics() {
     let proposer = Address::generate(&env);
     let voter = Address::generate(&env);
 
-    token_client.mint(&proposer, &500);
-    token_client.approve(&proposer, &client.address, &500, &100);
+    mint(&env, &token_client, &proposer, &500);
+    token_client.approve(&proposer, &client.address, &500, &1_000_000);
     client.lock_tokens(&proposer, &500);
 
     let id = client.propose(&proposer, &String::from_str(&env, "action"));
@@ -272,11 +314,11 @@ fn test_vote_exceeds_lock_panics() {
     let proposer = Address::generate(&env);
     let voter = Address::generate(&env);
 
-    token_client.mint(&proposer, &100);
-    token_client.mint(&voter, &200);
+    mint(&env, &token_client, &proposer, &100);
+    mint(&env, &token_client, &voter, &200);
 
-    token_client.approve(&proposer, &client.address, &100, &100);
-    token_client.approve(&voter, &client.address, &200, &100);
+    token_client.approve(&proposer, &client.address, &100, &1_000_000);
+    token_client.approve(&voter, &client.address, &200, &1_000_000);
 
     client.lock_tokens(&proposer, &100);
     client.lock_tokens(&voter, &200);
@@ -292,11 +334,11 @@ fn test_vote_after_period_panics() {
     let proposer = Address::generate(&env);
     let voter = Address::generate(&env);
 
-    token_client.mint(&proposer, &500);
-    token_client.mint(&voter, &500);
+    mint(&env, &token_client, &proposer, &500);
+    mint(&env, &token_client, &voter, &500);
 
-    token_client.approve(&proposer, &client.address, &500, &100);
-    token_client.approve(&voter, &client.address, &500, &100);
+    token_client.approve(&proposer, &client.address, &500, &1_000_000);
+    token_client.approve(&voter, &client.address, &500, &1_000_000);
 
     client.lock_tokens(&proposer, &500);
     client.lock_tokens(&voter, &500);
@@ -316,8 +358,8 @@ fn test_finalize_before_period_ends_panics() {
     let (env, client, token_client) = setup_with_token();
     let proposer = Address::generate(&env);
 
-    token_client.mint(&proposer, &500);
-    token_client.approve(&proposer, &client.address, &500, &100);
+    mint(&env, &token_client, &proposer, &500);
+    token_client.approve(&proposer, &client.address, &500, &1_000_000);
     client.lock_tokens(&proposer, &500);
 
     let id = client.propose(&proposer, &String::from_str(&env, "action"));
@@ -332,11 +374,11 @@ fn test_execute_rejected_proposal_panics() {
     let voter = Address::generate(&env);
     let executor = Address::generate(&env);
 
-    token_client.mint(&proposer, &100);
-    token_client.mint(&voter, &100);
+    mint(&env, &token_client, &proposer, &100);
+    mint(&env, &token_client, &voter, &100);
 
-    token_client.approve(&proposer, &client.address, &100, &100);
-    token_client.approve(&voter, &client.address, &100, &100);
+    token_client.approve(&proposer, &client.address, &100, &1_000_000);
+    token_client.approve(&voter, &client.address, &100, &1_000_000);
 
     client.lock_tokens(&proposer, &100);
     client.lock_tokens(&voter, &100);
@@ -359,8 +401,8 @@ fn test_execute_active_proposal_panics() {
     let proposer = Address::generate(&env);
     let executor = Address::generate(&env);
 
-    token_client.mint(&proposer, &500);
-    token_client.approve(&proposer, &client.address, &500, &100);
+    mint(&env, &token_client, &proposer, &500);
+    token_client.approve(&proposer, &client.address, &500, &1_000_000);
     client.lock_tokens(&proposer, &500);
 
     let id = client.propose(&proposer, &String::from_str(&env, "action"));
@@ -372,8 +414,8 @@ fn test_accumulate_lock_tokens() {
     let (env, client, token_client) = setup_with_token();
     let voter = Address::generate(&env);
 
-    token_client.mint(&voter, &1_000);
-    token_client.approve(&voter, &client.address, &1_000, &100);
+    mint(&env, &token_client, &voter, &1_000);
+    token_client.approve(&voter, &client.address, &1_000, &1_000_000);
 
     client.lock_tokens(&voter, &300);
     client.lock_tokens(&voter, &700);
@@ -387,8 +429,8 @@ fn test_unlock_tokens() {
     let (env, client, token_client) = setup_with_token();
     let voter = Address::generate(&env);
 
-    token_client.mint(&voter, &500);
-    token_client.approve(&voter, &client.address, &500, &100);
+    mint(&env, &token_client, &voter, &500);
+    token_client.approve(&voter, &client.address, &500, &1_000_000);
 
     client.lock_tokens(&voter, &500);
     client.unlock_tokens(&voter);
@@ -401,8 +443,8 @@ fn test_next_proposal_id_increments() {
     let (env, client, token_client) = setup_with_token();
     let proposer = Address::generate(&env);
 
-    token_client.mint(&proposer, &500);
-    token_client.approve(&proposer, &client.address, &500, &100);
+    mint(&env, &token_client, &proposer, &500);
+    token_client.approve(&proposer, &client.address, &500, &1_000_000);
     client.lock_tokens(&proposer, &500);
 
     assert_eq!(client.next_proposal_id(), 0);
@@ -418,11 +460,11 @@ fn test_get_vote_record() {
     let proposer = Address::generate(&env);
     let voter = Address::generate(&env);
 
-    token_client.mint(&proposer, &100);
-    token_client.mint(&voter, &600);
+    mint(&env, &token_client, &proposer, &100);
+    mint(&env, &token_client, &voter, &600);
 
-    token_client.approve(&proposer, &client.address, &100, &100);
-    token_client.approve(&voter, &client.address, &600, &100);
+    token_client.approve(&proposer, &client.address, &100, &1_000_000);
+    token_client.approve(&voter, &client.address, &600, &1_000_000);
 
     client.lock_tokens(&proposer, &100);
     client.lock_tokens(&voter, &600);
@@ -435,6 +477,110 @@ fn test_get_vote_record() {
     assert!(record.support);
 }
 
+// ── Events ──────────────────────────────────────────────────────────────
+
+#[test]
+fn test_lifecycle_emits_documented_events() {
+    let (env, client, token_client) = setup_with_token();
+    let proposer = Address::generate(&env);
+    let voter = Address::generate(&env);
+    let executor = Address::generate(&env);
+
+    // initialize
+    let events = events_named(&env, &client.address, "init");
+    assert_eq!(events.len(), 1);
+    let (_, data) = events.get(0).unwrap();
+    let (_, token, voting_period, quorum): (Address, Address, u64, i128) =
+        FromVal::from_val(&env, &data);
+    assert_eq!(token, token_client.address);
+    assert_eq!(voting_period, VOTING_PERIOD_SECS);
+    assert_eq!(quorum, 1_000);
+
+    mint(&env, &token_client, &proposer, &100);
+    mint(&env, &token_client, &voter, &1_000);
+    token_client.approve(&proposer, &client.address, &100, &1_000_000);
+    token_client.approve(&voter, &client.address, &1_000, &1_000_000);
+
+    // lock_tokens
+    client.lock_tokens(&proposer, &100);
+    let events = events_named(&env, &client.address, "tokens_locked");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), proposer);
+    let (voter_addr, amount, new_total): (Address, i128, i128) =
+        FromVal::from_val(&env, &data);
+    assert_eq!((voter_addr, amount, new_total), (proposer.clone(), 100, 100));
+
+    // propose
+    let action = String::from_str(&env, "mint_rewards");
+    let id = client.propose(&proposer, &action);
+    let events = events_named(&env, &client.address, "proposal_created");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), proposer);
+    let (event_id, event_proposer, event_action, _, voting_ends_at): (
+        u32,
+        Address,
+        String,
+        u64,
+        u64,
+    ) = FromVal::from_val(&env, &data);
+    assert_eq!(event_id, id);
+    assert_eq!(event_proposer, proposer);
+    assert_eq!(event_action, action);
+    assert_eq!(voting_ends_at, VOTING_PERIOD_SECS);
+
+    // vote
+    client.lock_tokens(&voter, &1_000);
+    client.vote(&voter, &id, &1_000, &true);
+    let events = events_named(&env, &client.address, "vote_cast");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), voter);
+    let (event_id, event_voter, weight, support): (u32, Address, i128, bool) =
+        FromVal::from_val(&env, &data);
+    assert_eq!((event_id, event_voter, weight, support), (id, voter.clone(), 1_000, true));
+
+    // finalize
+    env.ledger().with_mut(|li| {
+        li.timestamp += VOTING_PERIOD_SECS + 1;
+    });
+    client.finalize(&id);
+    let events = events_named(&env, &client.address, "proposal_finalized");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(u32::from_val(&env, &topics.get(1).unwrap()), id);
+    let (status, votes_for, votes_against): (ProposalStatus, i128, i128) =
+        FromVal::from_val(&env, &data);
+    assert_eq!((status, votes_for, votes_against), (ProposalStatus::Passed, 1_000, 0));
+
+    // execute
+    client.execute(&executor, &id);
+    let events = events_named(&env, &client.address, "proposal_executed");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), executor);
+    let (event_id, event_executor, event_proposer, event_action): (
+        u32,
+        Address,
+        Address,
+        String,
+    ) = FromVal::from_val(&env, &data);
+    assert_eq!(event_id, id);
+    assert_eq!(event_executor, executor);
+    assert_eq!(event_proposer, proposer);
+    assert_eq!(event_action, action);
+
+    // unlock_tokens
+    client.unlock_tokens(&voter);
+    let events = events_named(&env, &client.address, "tokens_unlocked");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), voter);
+    let (event_voter, amount): (Address, i128) = FromVal::from_val(&env, &data);
+    assert_eq!((event_voter, amount), (voter, 1_000));
+}
+
 // ── TTL — instance storage survivability and exact boundary behavior ──────
 
 #[test]
@@ -443,8 +589,8 @@ fn test_lock_tokens_extends_instance_ttl() {
     env.ledger().with_mut(|li| li.sequence_number = 100);
     let voter = Address::generate(&env);
 
-    token_client.mint(&voter, &500);
-    token_client.approve(&voter, &client.address, &500, &100);
+    mint(&env, &token_client, &voter, &500);
+    token_client.approve(&voter, &client.address, &500, &1_000_000);
 
     client.lock_tokens(&voter, &500);
 
@@ -458,8 +604,8 @@ fn test_instance_ttl_survives_past_initial_threshold_via_propose() {
     env.ledger().with_mut(|li| li.sequence_number = 100);
     let proposer = Address::generate(&env);
 
-    token_client.mint(&proposer, &500);
-    token_client.approve(&proposer, &client.address, &500, &100);
+    mint(&env, &token_client, &proposer, &500);
+    token_client.approve(&proposer, &client.address, &500, &1_000_000);
     client.lock_tokens(&proposer, &500);
 
     env.ledger()
@@ -476,6 +622,8 @@ fn test_instance_ttl_boundary_behavior() {
     env.ledger().with_mut(|li| li.sequence_number = 100);
     let voter = Address::generate(&env);
 
+    mint(&env, &token_client, &voter, &1_000);
+    token_client.approve(&voter, &client.address, &1_000_000, &1_000_000);
     token_client.mint(&voter, &502);
     token_client.approve(&voter, &client.address, &502, &LONG_EXPIRY);
     token_client.keep_alive(INSTANCE_TTL_EXTEND);
@@ -507,11 +655,11 @@ fn test_finalize_and_execute_extend_instance_ttl() {
     let voter = Address::generate(&env);
     let executor = Address::generate(&env);
 
-    token_client.mint(&proposer, &100);
-    token_client.mint(&voter, &2_000);
+    mint(&env, &token_client, &proposer, &100);
+    mint(&env, &token_client, &voter, &2_000);
 
-    token_client.approve(&proposer, &client.address, &100, &100);
-    token_client.approve(&voter, &client.address, &2_000, &100);
+    token_client.approve(&proposer, &client.address, &100, &1_000_000);
+    token_client.approve(&voter, &client.address, &2_000, &1_000_000);
 
     client.lock_tokens(&proposer, &100);
     client.lock_tokens(&voter, &2_000);
@@ -539,8 +687,8 @@ fn test_unlock_tokens_extends_instance_ttl() {
     env.ledger().with_mut(|li| li.sequence_number = 100);
     let voter = Address::generate(&env);
 
-    token_client.mint(&voter, &500);
-    token_client.approve(&voter, &client.address, &500, &100);
+    mint(&env, &token_client, &voter, &500);
+    token_client.approve(&voter, &client.address, &500, &1_000_000);
     client.lock_tokens(&voter, &500);
     token_client.keep_alive(INSTANCE_TTL_EXTEND);
 
@@ -570,11 +718,11 @@ fn test_unlock_during_active_vote_panics() {
     let proposer = Address::generate(&env);
     let voter = Address::generate(&env);
 
-    token_client.mint(&proposer, &100);
-    token_client.mint(&voter, &500);
+    mint(&env, &token_client, &proposer, &100);
+    mint(&env, &token_client, &voter, &500);
 
-    token_client.approve(&proposer, &client.address, &100, &100);
-    token_client.approve(&voter, &client.address, &500, &100);
+    token_client.approve(&proposer, &client.address, &100, &1_000_000);
+    token_client.approve(&voter, &client.address, &500, &1_000_000);
 
     client.lock_tokens(&proposer, &100);
     client.lock_tokens(&voter, &500);
@@ -592,11 +740,11 @@ fn test_unlock_after_finalization_succeeds() {
     let proposer = Address::generate(&env);
     let voter = Address::generate(&env);
 
-    token_client.mint(&proposer, &100);
-    token_client.mint(&voter, &500);
+    mint(&env, &token_client, &proposer, &100);
+    mint(&env, &token_client, &voter, &500);
 
-    token_client.approve(&proposer, &client.address, &100, &100);
-    token_client.approve(&voter, &client.address, &500, &100);
+    token_client.approve(&proposer, &client.address, &100, &1_000_000);
+    token_client.approve(&voter, &client.address, &500, &1_000_000);
 
     client.lock_tokens(&proposer, &100);
     client.lock_tokens(&voter, &500);
@@ -624,8 +772,8 @@ fn test_balances_return_after_unlock() {
     let initial_balance = 1000;
     let lock_amount = 500;
 
-    token_client.mint(&voter, &initial_balance);
-    token_client.approve(&voter, &client.address, &lock_amount, &100);
+    mint(&env, &token_client, &voter, &initial_balance);
+    token_client.approve(&voter, &client.address, &lock_amount, &1_000_000);
 
     let balance_before_lock = token_client.balance(&voter);
     assert_eq!(balance_before_lock, initial_balance);
