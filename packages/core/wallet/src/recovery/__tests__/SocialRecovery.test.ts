@@ -46,6 +46,14 @@ describe('SocialRecovery', () => {
   let walletOwner: Keypair;
   let newOwner: Keypair;
 
+  const approve = (requestId: string, guardian: Keypair) => {
+    const payload = recovery.getApprovalPayload(requestId);
+    const signature = guardian
+      .sign(Buffer.from(payload, 'utf8'))
+      .toString('base64');
+    return recovery.guardianApprove(requestId, guardian.publicKey(), signature);
+  };
+
   beforeEach(() => {
     server = new Horizon.Server('https://horizon-testnet.stellar.org');
     encryptionKey = 'test-encryption-key-32-chars-long!!';
@@ -247,11 +255,7 @@ describe('SocialRecovery', () => {
         newOwner.publicKey()
       );
 
-      const approval = await recovery.guardianApprove(
-        request.id,
-        guardian1.publicKey(),
-        guardian1.secret()
-      );
+      const approval = await approve(request.id, guardian1);
 
       expect(approval.recoveryRequestId).toBe(request.id);
       expect(approval.guardianPublicKey).toBe(guardian1.publicKey());
@@ -267,11 +271,54 @@ describe('SocialRecovery', () => {
         newOwner.publicKey()
       );
 
-      await recovery.guardianApprove(request.id, guardian1.publicKey(), guardian1.secret());
+      await approve(request.id, guardian1);
+
+      await expect(approve(request.id, guardian1)).rejects.toThrow(
+        'Guardian has already approved'
+      );
+    });
+
+    it('should reject an approval signed by the wrong guardian key', async () => {
+      const request = await recovery.initiateRecovery(
+        walletOwner.publicKey(),
+        newOwner.publicKey()
+      );
+
+      const payload = recovery.getApprovalPayload(request.id);
+      const forgedSignature = guardian2
+        .sign(Buffer.from(payload, 'utf8'))
+        .toString('base64');
 
       await expect(
-        recovery.guardianApprove(request.id, guardian1.publicKey(), guardian1.secret())
-      ).rejects.toThrow('Guardian has already approved');
+        recovery.guardianApprove(
+          request.id,
+          guardian1.publicKey(),
+          forgedSignature
+        )
+      ).rejects.toThrow('Invalid guardian approval signature');
+
+      expect(recovery.getRecoveryRequest(request.id)?.approvals).toHaveLength(0);
+    });
+
+    it('should reject an approval for a different recovery request', async () => {
+      const request = await recovery.initiateRecovery(
+        walletOwner.publicKey(),
+        newOwner.publicKey()
+      );
+
+      const otherRequest = await recovery.initiateRecovery(
+        Keypair.random().publicKey(),
+        Keypair.random().publicKey()
+      );
+
+      const otherPayload = recovery.getApprovalPayload(otherRequest.id);
+      const signature = guardian1
+        .sign(Buffer.from(otherPayload, 'utf8'))
+        .toString('base64');
+
+      await expect(
+        recovery.guardianApprove(request.id, guardian1.publicKey(), signature)
+      ).rejects.toThrow('Invalid guardian approval signature');
     });
 
     it('should change status to APPROVED when threshold reached', async () => {
@@ -281,8 +328,8 @@ describe('SocialRecovery', () => {
       );
 
       // Approve with 2 guardians (threshold is 2)
-      await recovery.guardianApprove(request.id, guardian1.publicKey(), guardian1.secret());
-      await recovery.guardianApprove(request.id, guardian2.publicKey(), guardian2.secret());
+      await approve(request.id, guardian1);
+      await approve(request.id, guardian2);
 
       const updatedRequest = recovery.getRecoveryRequest(request.id);
       expect(updatedRequest?.status).toBe(RecoveryStatus.APPROVED);
@@ -431,7 +478,7 @@ describe('SocialRecovery', () => {
       recovery
         .initiateRecovery(walletOwner.publicKey(), newOwner.publicKey())
         .then((request) => {
-          recovery.guardianApprove(request.id, guardian1.publicKey(), guardian1.secret());
+          approve(request.id, guardian1);
         });
     });
   });

@@ -39,6 +39,14 @@ describe('SocialRecovery Integration Tests', () => {
   let walletOwner: Keypair;
   let newOwner: Keypair;
 
+  const approve = (requestId: string, guardian: Keypair) => {
+    const payload = recovery.getApprovalPayload(requestId);
+    const signature = guardian
+      .sign(Buffer.from(payload, 'utf8'))
+      .toString('base64');
+    return recovery.guardianApprove(requestId, guardian.publicKey(), signature);
+  };
+
   beforeEach(() => {
     server = new Horizon.Server('https://horizon-testnet.stellar.org');
     encryptionKey = 'test-encryption-key-32-chars-long!!';
@@ -78,25 +86,13 @@ describe('SocialRecovery Integration Tests', () => {
       expect(request.approvals).toHaveLength(0);
 
       // Step 2: Guardians approve
-      const approval1 = await recovery.guardianApprove(
-        request.id,
-        guardians[0].publicKey(),
-        guardians[0].secret()
-      );
+      const approval1 = await approve(request.id, guardians[0]);
       expect(approval1.verified).toBe(true);
 
-      const approval2 = await recovery.guardianApprove(
-        request.id,
-        guardians[1].publicKey(),
-        guardians[1].secret()
-      );
+      const approval2 = await approve(request.id, guardians[1]);
       expect(approval2.verified).toBe(true);
 
-      const approval3 = await recovery.guardianApprove(
-        request.id,
-        guardians[2].publicKey(),
-        guardians[2].secret()
-      );
+      const approval3 = await approve(request.id, guardians[2]);
       expect(approval3.verified).toBe(true);
 
       // Step 3: Check threshold reached
@@ -105,7 +101,7 @@ describe('SocialRecovery Integration Tests', () => {
       expect(updatedRequest?.approvals).toHaveLength(3);
 
       // Step 4: Complete recovery (in test mode)
-      const result = await recovery.completeRecovery(request.id, walletOwner.secret());
+      const result = await recovery.completeRecovery(request.id);
       expect(result.success).toBe(true);
 
       const finalRequest = recovery.getRecoveryRequest(request.id);
@@ -121,11 +117,7 @@ describe('SocialRecovery Integration Tests', () => {
       );
 
       // One guardian approves
-      await recovery.guardianApprove(
-        request.id,
-        guardians[0].publicKey(),
-        guardians[0].secret()
-      );
+      await approve(request.id, guardians[0]);
 
       // Owner cancels
       await recovery.cancelRecovery(request.id, walletOwner.publicKey());
@@ -135,13 +127,9 @@ describe('SocialRecovery Integration Tests', () => {
       expect(cancelledRequest?.cancelledBy).toBe(walletOwner.publicKey());
 
       // Try to approve cancelled recovery (should fail)
-      await expect(
-        recovery.guardianApprove(
-          request.id,
-          guardians[1].publicKey(),
-          guardians[1].secret()
-        )
-      ).rejects.toThrow('Recovery request is cancelled');
+      await expect(approve(request.id, guardians[1])).rejects.toThrow(
+        'Recovery request is cancelled'
+      );
     });
 
     it('should prevent execution before time-lock expires', async () => {
@@ -151,26 +139,14 @@ describe('SocialRecovery Integration Tests', () => {
       );
 
       // Approve with threshold
-      await recovery.guardianApprove(
-        request.id,
-        guardians[0].publicKey(),
-        guardians[0].secret()
-      );
-      await recovery.guardianApprove(
-        request.id,
-        guardians[1].publicKey(),
-        guardians[1].secret()
-      );
-      await recovery.guardianApprove(
-        request.id,
-        guardians[2].publicKey(),
-        guardians[2].secret()
-      );
+      await approve(request.id, guardians[0]);
+      await approve(request.id, guardians[1]);
+      await approve(request.id, guardians[2]);
 
       // Try to complete immediately (should fail)
-      await expect(
-        recovery.completeRecovery(request.id, walletOwner.secret())
-      ).rejects.toThrow('Time-lock has not expired yet');
+      await expect(recovery.completeRecovery(request.id)).rejects.toThrow(
+        'Time-lock has not expired yet'
+      );
     });
   });
 
@@ -247,17 +223,8 @@ describe('SocialRecovery Integration Tests', () => {
       expect(request1.walletPublicKey).not.toBe(request2.walletPublicKey);
 
       // Approve both
-      await recovery.guardianApprove(
-        request1.id,
-        guardians[0].publicKey(),
-        guardians[0].secret()
-      );
-
-      await recovery.guardianApprove(
-        request2.id,
-        guardians[0].publicKey(),
-        guardians[0].secret()
-      );
+      await approve(request1.id, guardians[0]);
+      await approve(request2.id, guardians[0]);
 
       const requests1 = recovery.getRecoveryRequests(walletOwner.publicKey());
       const requests2 = recovery.getRecoveryRequests(wallet2Owner.publicKey());
@@ -316,11 +283,11 @@ describe('SocialRecovery Integration Tests', () => {
       );
       
       // Approve it first
-      await recovery.guardianApprove(request1.id, guardians[0].publicKey(), guardians[0].secret());
-      await recovery.guardianApprove(request1.id, guardians[1].publicKey(), guardians[1].secret());
-      await recovery.guardianApprove(request1.id, guardians[2].publicKey(), guardians[2].secret());
+      await approve(request1.id, guardians[0]);
+      await approve(request1.id, guardians[1]);
+      await approve(request1.id, guardians[2]);
       
-      await recovery.completeRecovery(request1.id, walletOwner.secret());
+      await recovery.completeRecovery(request1.id);
 
       const request2 = await recovery.initiateRecovery(
         walletOwner.publicKey(),

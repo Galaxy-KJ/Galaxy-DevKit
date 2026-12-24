@@ -14,6 +14,19 @@ import { Server, Keypair, Networks } from '@stellar/stellar-sdk';
 const NETWORK_PASSPHRASE = Networks.TESTNET;
 const HORIZON_URL = 'https://horizon-testnet.stellar.org';
 
+/** Sign the canonical approval payload with a guardian key. */
+async function approveAsGuardian(
+  recovery: SocialRecovery,
+  requestId: string,
+  guardian: Keypair
+) {
+  const payload = recovery.getApprovalPayload(requestId);
+  const signature = guardian
+    .sign(Buffer.from(payload, 'utf8'))
+    .toString('base64');
+  return recovery.guardianApprove(requestId, guardian.publicKey(), signature);
+}
+
 /**
  * Simulates a guardian receiving and processing a recovery approval request
  */
@@ -85,10 +98,10 @@ async function guardianApprovalFlow() {
 
   // Step 3: Guardian 1 approves
   console.log('✅ Step 3: Guardian 1 approving...');
-  const approval1 = await recovery.guardianApprove(
+  const approval1 = await approveAsGuardian(
+    recovery,
     recoveryRequest.id,
-    guardian1.publicKey(),
-    guardian1.secret()
+    guardian1
   );
   console.log(`   ✅ Approved by ${approval1.guardianPublicKey.substring(0, 12)}...`);
   console.log(`   ⏰ Approved at: ${approval1.approvedAt.toISOString()}\n`);
@@ -108,10 +121,10 @@ async function guardianApprovalFlow() {
 
   // Step 5: Guardian 2 approves (threshold reached)
   console.log('✅ Step 5: Guardian 2 approving...');
-  const approval2 = await recovery.guardianApprove(
+  const approval2 = await approveAsGuardian(
+    recovery,
     recoveryRequest.id,
-    guardian2.publicKey(),
-    guardian2.secret()
+    guardian2
   );
   console.log(`   ✅ Approved by ${approval2.guardianPublicKey.substring(0, 12)}...\n`);
 
@@ -134,10 +147,10 @@ async function guardianApprovalFlow() {
   console.log('👤 Step 6: Guardian 3 (Charlie) - Optional approval');
   console.log('   ℹ️  Threshold already reached, but Guardian 3 can still approve\n');
   
-  const approval3 = await recovery.guardianApprove(
+  const approval3 = await approveAsGuardian(
+    recovery,
     recoveryRequest.id,
-    guardian3.publicKey(),
-    guardian3.secret()
+    guardian3
   );
   console.log(`   ✅ Guardian 3 also approved\n`);
 
@@ -222,11 +235,7 @@ async function multiGuardianCoordination() {
   // Simulate guardians approving in sequence
   console.log('👥 Guardians approving...');
   for (let i = 0; i < 3; i++) {
-    await recovery.guardianApprove(
-      recoveryRequest.id,
-      guardians[i].publicKey(),
-      guardians[i].secret()
-    );
+    await approveAsGuardian(recovery, recoveryRequest.id, guardians[i]);
     const current = recovery.getRecoveryRequest(recoveryRequest.id);
     console.log(`   ✅ Guardian ${i + 1} approved (${current?.approvals.length}/${recovery.getGuardians().length})`);
     
