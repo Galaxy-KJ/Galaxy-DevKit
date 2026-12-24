@@ -91,6 +91,7 @@ gantt
 
 - [ ] **#31** Create DEX aggregator service (Issue #273 🔄)
 - [ ] **#32** Integrate Stellar DEX (SDEX)
+- [x] **#546** Calculate SDEX quote price impact and support configurable slippage
 - [ ] **#33** Integrate Aquarius protocol
 - [x] **#34** Implement smart routing algorithm (Issue #231 ✅)
 - [x] **#35** Add split trade execution (Issue #275 ✅)

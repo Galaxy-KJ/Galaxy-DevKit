@@ -199,6 +199,8 @@ export interface ProtocolConfig {
   network: NetworkConfig;
   contractAddresses: Record<string, string>;
   metadata: Record<string, unknown>;
+  /** SDEX quote slippage fraction, from 0 to 0.5 inclusive (default: 0.01). */
+  slippageTolerance?: number;
   /** Optional Blend positions indexer base URL. */
   indexerUrl?: string;
   /** Blend pool configuration cache lifetime in milliseconds (default: 60000). */

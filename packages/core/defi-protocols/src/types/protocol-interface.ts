@@ -205,12 +205,14 @@ export interface IDefiProtocol {
    * @param {Asset} tokenIn - Input token
    * @param {Asset} tokenOut - Output token
    * @param {string} amountIn - Amount of input token
+   * @param {number} slippageTolerance - Optional adapter-specific slippage fraction (SDEX: 0 to 0.5)
    * @returns {Promise<SwapQuote>}
    */
   getSwapQuote?(
     tokenIn: Asset,
     tokenOut: Asset,
-    amountIn: string
+    amountIn: string,
+    slippageTolerance?: number
   ): Promise<SwapQuote>;
 
   /**
