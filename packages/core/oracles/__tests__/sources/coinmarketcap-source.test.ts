@@ -106,6 +106,20 @@ describe('CoinMarketCapSource', () => {
                );
           });
 
+          it('prices XNO (Nano) and reports its CMC id 1567', async () => {
+               fetchSpy.mockResolvedValueOnce(makeOkResponse(makeCmcResponse('XNO', 0.9)));
+
+               const result = await source.getPrice('xno/usd');
+
+               expect(fetchSpy).toHaveBeenCalledWith(
+                    expect.stringContaining('symbol=XNO'),
+                    expect.any(Object),
+               );
+               expect(result.symbol).toBe('XNO');
+               expect(result.price).toBe(0.9);
+               expect(result.metadata?.cmcId).toBe(1567);
+          });
+
           it('throws for an unsupported symbol', async () => {
                await expect(source.getPrice('UNKNOWN')).rejects.toThrow(/Unsupported symbol/);
                expect(fetchSpy).not.toHaveBeenCalled();
