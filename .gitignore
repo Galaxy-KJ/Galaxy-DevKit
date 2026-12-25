@@ -106,6 +106,7 @@ target/
 Cargo.lock
 # The contracts workspace is built and deployed, so its lockfile is committed.
 !packages/contracts/Cargo.lock
+!packages/contracts/smart-swap/soroswap-replay/Cargo.lock
 
 # Development files
 .env.local
