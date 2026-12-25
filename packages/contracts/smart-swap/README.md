@@ -166,3 +166,14 @@ cargo test
 ```
 
 The tests use a mock oracle and a mock router that charges `amount_in` the way the Soroswap router does. Execution tests run with real auth enforcement and no signatures, as a keeper would.
+
+### Against the deployed Soroswap router
+
+`soroswap-replay` runs the built wasm of `smart-swap` and `price-oracle` against the Soroswap router and XLM/USDC pair deployed on mainnet. Their code and storage are saved in a fixture, so the tests need no network. From `packages/contracts`:
+
+```
+stellar contract build
+cargo test --locked --manifest-path smart-swap/soroswap-replay/Cargo.toml
+```
+
+At the captured ledger, 66182343, a keeper fills a 100 XLM condition for 11.8906511 USDC, 1.3% below the reserve price. A 1,000 XLM condition with `max_slippage = 200` cannot fill: the pool would pay 108.7426331 USDC, the router fails with its error 507, and the owner cancels for a full refund.

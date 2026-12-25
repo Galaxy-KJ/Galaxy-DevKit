@@ -1,0 +1,13 @@
+[package]
+name = "smart-swap-soroswap-replay"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Its own workspace and lockfile: the captured mainnet state is Protocol 30 and
+# needs that host, while the contracts stay on soroban-sdk 21. The two meet only
+# through the built wasm.
+[workspace]
+
+[dev-dependencies]
+kanatoko = { version = "30.1.2", default-features = false, features = ["host-30"] }

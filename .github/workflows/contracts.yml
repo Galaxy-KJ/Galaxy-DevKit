@@ -71,6 +71,12 @@ jobs:
       - name: Build wasm
         run: stellar contract build
 
+      # Needs the wasm from the step above. Offline: mainnet state is committed.
+      - name: Replay smart-swap against Soroswap
+        run: >-
+          cargo test --locked --target-dir target
+          --manifest-path smart-swap/soroswap-replay/Cargo.toml
+
       - name: Report wasm sizes
         run: |
           {
