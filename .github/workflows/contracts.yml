@@ -71,12 +71,6 @@ jobs:
       - name: Build wasm
         run: stellar contract build
 
-      # Needs the wasm from the step above. Offline: mainnet state is committed.
-      - name: Replay smart-swap against Soroswap
-        run: >-
-          cargo test --locked --target-dir target
-          --manifest-path smart-swap/soroswap-replay/Cargo.toml
-
       - name: Report wasm sizes
         run: |
           {
@@ -101,3 +95,10 @@ jobs:
           path: packages/contracts/target/wasm32v1-none/release/*.wasm
           retention-days: 14
           if-no-files-found: error
+
+      # Uses the wasm built above. Offline: mainnet state is committed.
+      # Runs after the upload so it cannot change or hold back the artifact.
+      - name: Replay smart-swap against Soroswap
+        run: >-
+          cargo test --locked --target-dir target
+          --manifest-path smart-swap/soroswap-replay/Cargo.toml

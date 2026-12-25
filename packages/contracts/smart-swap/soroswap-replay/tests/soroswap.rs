@@ -11,8 +11,9 @@
 //! cargo test --locked --manifest-path smart-swap/soroswap-replay/Cargo.toml
 //! ```
 //!
-//! `refresh_fixture` reads mainnet again (read-only RPC) and rewrites the file.
-//! The expected amounts below then change with the pool:
+//! `refresh_fixture` reads mainnet again (read-only RPC) and rewrites the file
+//! without checking amounts. The amounts expected below, and the ones in the
+//! `smart-swap` README, change with the pool and are updated by hand afterwards:
 //!
 //! ```bash
 //! cargo test --locked --manifest-path smart-swap/soroswap-replay/Cargo.toml -- --ignored
@@ -189,6 +190,20 @@ fn an_order_too_big_for_the_pool_can_be_cancelled(s: &Setup) {
     assert_eq!(s.xlm.balance(&s.owner), before);
 }
 
+/// Makes the calls of both tests without asserting amounts: the fixture is
+/// saved only if the scenario passes, and the amounts move with the pool.
+fn touch_ledger(s: &Setup, amount: i128) {
+    s.quote(amount);
+    let id = s.deposit(amount);
+    let _ = s.swap.try_execute_swap_condition(&id);
+
+    s.env.mock_all_auths();
+    let _ = s.swap.try_cancel_condition(&id, &s.owner);
+    s.xlm.balance(&s.pair);
+    s.usdc.balance(&s.owner);
+    s.usdc.balance(&s.swap.address);
+}
+
 fn soroswap() -> AutoRunner {
     mainnet().cache(FIXTURE)
 }
@@ -216,8 +231,9 @@ fn refresh_fixture() {
         .refresh()
         .run(|fork| {
             let s = setup(fork);
-            an_order_too_big_for_the_pool_can_be_cancelled(&s);
-            keeper_fills_a_condition(&s);
+            for amount in [1_000 * ONE_XLM, 100 * ONE_XLM] {
+                touch_ledger(&s, amount);
+            }
         })
         .unwrap();
 }
