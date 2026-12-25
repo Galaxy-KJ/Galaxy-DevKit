@@ -26,6 +26,7 @@ import { requestContext } from './middleware/request-context';
 import { errorHandler, notFoundHandler } from './middleware/error-handler';
 import { rateLimiterMiddleware } from './middleware/rate-limiter';
 import { validateAuthConfig } from './config/auth-config';
+import { getNetworkConfig, validateNetworkConfig } from './config/network-config';
 import { createKYCProvider } from './services/kyc/providers';
 import { authenticate } from './middleware/auth';
 import { auditRequest } from './middleware/audit';
@@ -489,6 +490,7 @@ class RestApiServer {
     try {
       // Validate configuration
       validateAuthConfig();
+      const network = validateNetworkConfig();
       // Fail at boot (not on first request) if the KYC provider is invalid
       createKYCProvider();
 
@@ -506,9 +508,10 @@ class RestApiServer {
       });
 
       // Warm cache with critical data (non-blocking)
+      const cacheNet = network ?? getNetworkConfig();
       globalCache.warmCache({
-        horizonUrl: process.env.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org',
-        passphrase: process.env.STELLAR_NETWORK_PASSPHRASE || 'Test SDF Network ; September 2015',
+        horizonUrl: cacheNet.horizonUrl,
+        passphrase: cacheNet.networkPassphrase,
       }).then(() => {
         log.info('Cache warming completed');
       }).catch((err: unknown) => {

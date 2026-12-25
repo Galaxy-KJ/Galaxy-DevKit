@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'crypto';
 import { Server, Socket } from 'socket.io';
+import { resolveStellarNetworkConfig } from '../config';
 import {
   ExtendedSocket,
   MarketErrorEvent,
@@ -88,11 +89,9 @@ export class MarketHandler {
     this.pricePollIntervalMs = options.pricePollIntervalMs ?? 5_000;
     this.orderbookPollIntervalMs = options.orderbookPollIntervalMs ?? 2_000;
     this.tradePollIntervalMs = options.tradePollIntervalMs ?? 3_000;
-    this.horizonUrl =
-      options.horizonUrl ??
-      process.env.STELLAR_HORIZON_URL ??
-      'https://horizon-testnet.stellar.org';
-    this.network = options.network ?? (process.env.STELLAR_NETWORK === 'mainnet' ? 'mainnet' : 'testnet');
+    const stellarDefaults = resolveStellarNetworkConfig();
+    this.horizonUrl = options.horizonUrl ?? stellarDefaults.horizonUrl;
+    this.network = options.network ?? stellarDefaults.network;
     this.fetchImpl = options.fetchImpl;
     this.injectedAggregator = options.priceAggregator;
     this.source = options.marketDataSource ?? null;
