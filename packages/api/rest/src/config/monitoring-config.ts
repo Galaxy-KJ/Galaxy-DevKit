@@ -6,6 +6,8 @@
  * @since 2026-07-19
  */
 
+import { getNetworkConfig } from './network-config';
+
 function readInt(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
@@ -22,7 +24,9 @@ export const monitoringConfig = {
   healthCheckTimeoutMs: readInt('HEALTH_CHECK_TIMEOUT_MS', 3000),
 
   horizon: {
-    url: readString('STELLAR_HORIZON_URL', 'https://horizon-testnet.stellar.org'),
+    get url(): string {
+      return getNetworkConfig().horizonUrl;
+    },
   },
 
   oracle: {

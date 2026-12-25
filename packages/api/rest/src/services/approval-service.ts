@@ -9,7 +9,7 @@ import {
   ProposalStatus,
   SharedWalletService,
 } from '@galaxy-kj/core-wallet';
-import { Networks } from '@stellar/stellar-sdk';
+import { getNetworkConfig } from '../config/network-config';
 
 export interface ProposeApprovalInput {
   organizationId: string;
@@ -36,28 +36,40 @@ export interface ApprovalProposalView {
   executionHash?: string;
 }
 
-const DEFAULT_MULTISIG_CONFIG: MultiSigConfig = {
-  networkPassphrase: Networks.TESTNET,
-  proposalExpirationSeconds: 86_400,
-  threshold: {
-    masterWeight: 1,
-    low: 1,
-    medium: 2,
-    high: 3,
-  },
-  signers: [],
-};
+function createDefaultMultisigConfig(networkPassphrase: string): MultiSigConfig {
+  return {
+    networkPassphrase,
+    proposalExpirationSeconds: 86_400,
+    threshold: {
+      masterWeight: 1,
+      low: 1,
+      medium: 2,
+      high: 3,
+    },
+    signers: [],
+  };
+}
 
 export class ApprovalService {
   private readonly sharedWallets: SharedWalletService;
+  private readonly networkPassphrase: string;
   private readonly executionHashes = new Map<string, string>();
 
   constructor(horizonUrl?: string, networkPassphrase?: string) {
-    this.sharedWallets = new SharedWalletService(horizonUrl, networkPassphrase);
+    const resolved =
+      horizonUrl && networkPassphrase ? null : getNetworkConfig();
+    const effectiveHorizonUrl = horizonUrl ?? resolved!.horizonUrl;
+    const effectivePassphrase = networkPassphrase ?? resolved!.networkPassphrase;
+    this.networkPassphrase = effectivePassphrase;
+    this.sharedWallets = new SharedWalletService(
+      effectiveHorizonUrl,
+      effectivePassphrase
+    );
   }
 
   propose(input: ProposeApprovalInput): Promise<string> {
-    const config = input.multisigConfig ?? DEFAULT_MULTISIG_CONFIG;
+    const config =
+      input.multisigConfig ?? createDefaultMultisigConfig(this.networkPassphrase);
     const existing = this.sharedWallets.getOrganizationWallets(input.organizationId);
 
     if (!existing.includes(input.walletAddress)) {
@@ -128,10 +140,8 @@ let singleton: ApprovalService | null = null;
 
 export function getApprovalService(): ApprovalService {
   if (!singleton) {
-    singleton = new ApprovalService(
-      process.env.STELLAR_HORIZON_URL,
-      process.env.STELLAR_NETWORK_PASSPHRASE
-    );
+    const { horizonUrl, networkPassphrase } = getNetworkConfig();
+    singleton = new ApprovalService(horizonUrl, networkPassphrase);
   }
   return singleton;
 }

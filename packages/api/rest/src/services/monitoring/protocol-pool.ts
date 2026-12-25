@@ -10,20 +10,17 @@
 
 import { getProtocolFactory, IDefiProtocol, ProtocolConfig } from '@galaxy-kj/core-defi-protocols';
 import { StellarNetworkName } from '../../types/monitoring-types';
+import { getNetworkFor } from '../../config/network-config';
 
-const TESTNET: ProtocolConfig['network'] = {
-  network: 'testnet',
-  horizonUrl: process.env.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org',
-  sorobanRpcUrl: process.env.STELLAR_RPC_URL || 'https://soroban-testnet.stellar.org',
-  passphrase: process.env.STELLAR_NETWORK_PASSPHRASE || 'Test SDF Network ; September 2015',
-};
-
-const MAINNET: ProtocolConfig['network'] = {
-  network: 'mainnet',
-  horizonUrl: process.env.STELLAR_HORIZON_URL_MAINNET || 'https://horizon.stellar.org',
-  sorobanRpcUrl: process.env.STELLAR_RPC_URL_MAINNET || 'https://soroban-rpc.mainnet.stellar.gateway.fm',
-  passphrase: process.env.STELLAR_NETWORK_PASSPHRASE_MAINNET || 'Public Global Stellar Network ; September 2015',
-};
+function resolvePoolNetwork(network: StellarNetworkName): ProtocolConfig['network'] {
+  const cfg = getNetworkFor(network);
+  return {
+    network,
+    horizonUrl: cfg.horizonUrl,
+    sorobanRpcUrl: cfg.rpcUrl,
+    passphrase: cfg.networkPassphrase,
+  };
+}
 
 const BLEND_ADDRESSES = {
   pool: process.env.BLEND_POOL_ADDRESS || 'CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF',
@@ -51,7 +48,7 @@ export class ProtocolPool {
       protocolId: protocol,
       name: `Monitoring/${protocol}`,
       metadata: {},
-      network: network === 'mainnet' ? MAINNET : TESTNET,
+      network: resolvePoolNetwork(network),
       contractAddresses: BLEND_ADDRESSES,
     });
   }

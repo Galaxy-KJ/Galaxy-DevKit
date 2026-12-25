@@ -3,12 +3,9 @@ import { TransactionMonitoringRepository } from '../repositories/transaction-mon
 import { TransactionMonitoringService } from '../services/monitoring/transaction-monitoring.service';
 import { MonitoredAccount, MonitoringTransaction, TransactionMonitoringNetwork } from '../types/transaction-monitoring-types';
 import { logger } from '@galaxy-kj/api-logger';
+import { getNetworkFor } from '../config/network-config';
 
 const log = logger.child({ module: 'transaction-monitor-worker' });
-
-const HORIZON_URLS: Record<TransactionMonitoringNetwork, string> = {
-  testnet: 'https://horizon-testnet.stellar.org', mainnet: 'https://horizon.stellar.org',
-};
 
 export interface TransactionMonitorWorkerOptions {
   network: TransactionMonitoringNetwork;
@@ -33,7 +30,7 @@ export class TransactionMonitorWorker {
     private readonly repo: TransactionMonitoringRepository = new TransactionMonitoringRepository(),
     private readonly service: TransactionMonitoringService = new TransactionMonitoringService(),
   ) {
-    this.server = new Horizon.Server(HORIZON_URLS[options.network]);
+    this.server = new Horizon.Server(getNetworkFor(options.network).horizonUrl);
     this.concurrency = options.maxConcurrency ?? 16;
     this.maxQueueSize = options.maxQueueSize ?? 5_000;
   }
