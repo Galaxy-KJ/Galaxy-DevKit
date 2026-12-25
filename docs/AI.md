@@ -1026,6 +1026,7 @@ export class BlendProtocol extends BaseProtocol {
 3. Mount it in `src/app.ts` inside a `safeMount(label, fn)` call and add a matching sidebar link plus a `.panel` div — `safeMount` keeps one failing panel from aborting `renderPlayground` and unbinding navigation.
 4. Style it in `src/styles.css` with the `:root` tokens; keep it responsive (tables scroll in their own container, KPIs/charts reflow) and accessible (SVG `role="img"` + `aria-label`, data-table alternative, never colour-alone).
 5. Label data honestly: any simulated/mock value must render with a visible `simulated` badge; client-observed series are labelled `since first load`; real on-chain/API values carry no badge.
+6. Price portfolio performance from real history: the cost-basis tile derives an average-cost basis from Horizon payments, trades and liquidity-pool effects (plus Blend supply/withdraw events when available), priced in USD per event day through `PriceHistoryClient` (CoinGecko history; stablecoins at par). The Horizon walk is cursor-paginated with a page cap and cached per wallet/resource. When history is truncated, unpriced or unavailable, render `—` with the tile's tooltip reason — never substitute a factor for the missing basis (`packages/frontend/src/services/cost-basis.ts`).
 
 ### Adding a new CLI command
 

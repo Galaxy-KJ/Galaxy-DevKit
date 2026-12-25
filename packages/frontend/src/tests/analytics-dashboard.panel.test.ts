@@ -5,6 +5,7 @@
 import { AnalyticsDashboardPanel, type DashboardDeps } from '../panels/analytics-dashboard';
 import { PortfolioSnapshotStore } from '../services/portfolio-snapshots';
 import { TxTrackerService } from '../services/tx-tracker';
+import type { PortfolioEvent } from '../services/cost-basis';
 
 const mountedPanels: AnalyticsDashboardPanel[] = [];
 
@@ -23,12 +24,26 @@ function mountPanel(overrides: Partial<DashboardDeps> = {}) {
     tracker: new TxTrackerService(),
     now: () => 1_000_000,
     network: 'testnet',
+    loadHistoryEvents: async () => ({ events: [], complete: true }),
+    priceAt: async () => null,
     ...overrides,
   };
   const panel = new AnalyticsDashboardPanel(container, deps);
   mountedPanels.push(panel);
   return { container, panel };
 }
+
+function kpiTile(container: HTMLElement, label: string): HTMLElement | undefined {
+  return [...container.querySelectorAll<HTMLElement>('.analytics-kpi')].find((el) =>
+    el.textContent?.includes(label)
+  );
+}
+
+/** Flushes pending microtasks so asynchronous tile updates settle. */
+async function flushMicrotasks(times = 30): Promise<void> {
+  for (let i = 0; i < times; i += 1) await Promise.resolve();
+}
+
 
 const SERIES_KEY = 'portfolio:testnet:GABC';
 
@@ -67,20 +82,109 @@ describe('AnalyticsDashboardPanel', () => {
     expect(container.querySelector('#ad-risk')!.textContent).toContain('Risk score');
   });
 
-  it('labels every simulated metric and never labels a real one', async () => {
+  it('renders no simulated pnl tile and keeps real tiles unbadged', async () => {
     const { container, panel } = mountPanel();
     container.querySelector<HTMLInputElement>('#ad-wallet')!.value = 'GABC';
     await panel.refresh();
+    await flushMicrotasks();
 
-    const simPnl = [...container.querySelectorAll('.analytics-kpi')].find((el) =>
-      el.textContent?.includes('PnL (simulated)')
-    );
-    expect(simPnl!.querySelector('.sim-badge')).not.toBeNull();
+    expect(container.textContent).not.toContain('PnL (simulated)');
 
-    const totalValue = [...container.querySelectorAll('.analytics-kpi')].find((el) =>
-      el.textContent?.includes('Total value')
-    );
-    expect(totalValue!.querySelector('.sim-badge')).toBeNull();
+    const totalValueTile = kpiTile(container, 'Total value');
+    expect(totalValueTile!.querySelector('.sim-badge')).toBeNull();
+    const costBasisTile = kpiTile(container, 'PnL (cost basis)');
+    expect(costBasisTile).toBeDefined();
+    expect(costBasisTile!.querySelector('.sim-badge')).toBeNull();
+    expect(costBasisTile!.querySelector('.analytics-kpi-hint')).not.toBeNull();
+  });
+
+  it('leaves the cost-basis tile blank with an explanatory tooltip until history resolves', async () => {
+    let releaseHistory: (() => void) | undefined;
+    const history = new Promise<{ events: PortfolioEvent[]; complete: boolean }>((resolve) => {
+      releaseHistory = () => resolve({ events: [], complete: true });
+    });
+
+    const { container, panel } = mountPanel({ loadHistoryEvents: async () => history });
+    container.querySelector<HTMLInputElement>('#ad-wallet')!.value = 'GABC';
+    await panel.refresh();
+
+    // First paint already happened: the tile stays blank and explains itself.
+    const pendingTile = kpiTile(container, 'PnL (cost basis)')!;
+    expect(pendingTile.querySelector('strong')!.textContent).toBe('—');
+    expect(pendingTile.title).toContain('history');
+
+    releaseHistory?.();
+    await flushMicrotasks();
+
+    const settledTile = kpiTile(container, 'PnL (cost basis)')!;
+    expect(settledTile.querySelector('strong')!.textContent).toBe('—');
+    expect(settledTile.title).toContain('No history events');
+  });
+
+  it('fills the cost-basis tile from real priced history once it resolves', async () => {
+    const events: PortfolioEvent[] = [
+      { kind: 'acquire', asset: 'XLM', units: 100, ts: 1, source: 'payment' },
+      { kind: 'dispose', asset: 'XLM', units: 40, ts: 2, source: 'payment' },
+      { kind: 'acquire', asset: 'XLM', units: 50, ts: 3, source: 'payment' },
+    ];
+
+    const { container, panel } = mountPanel({
+      loadHistoryEvents: async () => ({ events, complete: true }),
+      priceAt: async () => 0.1,
+    });
+    container.querySelector<HTMLInputElement>('#ad-wallet')!.value = 'GABC';
+    await panel.refresh();
+    await flushMicrotasks();
+
+    // Total value is 100 (150 collateral - 50 debt); basis is 11 USD.
+    const tile = kpiTile(container, 'PnL (cost basis)')!;
+    expect(tile.querySelector('strong')!.textContent).toBe('+$89.00');
+    expect(tile.querySelector('strong')!.className).toContain('analytics-tone--green');
+  });
+
+  it('keeps the cost-basis tile blank when the priced history is incomplete or unpriced', async () => {
+    const events: PortfolioEvent[] = [
+      { kind: 'acquire', asset: 'XLM', units: 100, ts: 1, source: 'payment' },
+    ];
+
+    const incomplete = mountPanel({
+      loadHistoryEvents: async () => ({ events, complete: false }),
+      priceAt: async () => 0.1,
+    });
+    incomplete.container.querySelector<HTMLInputElement>('#ad-wallet')!.value = 'GABC';
+    await incomplete.panel.refresh();
+    await flushMicrotasks();
+    const incompleteTile = kpiTile(incomplete.container, 'PnL (cost basis)')!;
+    expect(incompleteTile.querySelector('strong')!.textContent).toBe('—');
+    expect(incompleteTile.title).toContain('incomplete');
+
+    const unpriced = mountPanel({
+      loadHistoryEvents: async () => ({ events, complete: true }),
+      priceAt: async () => null,
+    });
+    unpriced.container.querySelector<HTMLInputElement>('#ad-wallet')!.value = 'GABC';
+    await unpriced.panel.refresh();
+    await flushMicrotasks();
+    const unpricedTile = kpiTile(unpriced.container, 'PnL (cost basis)')!;
+    expect(unpricedTile.querySelector('strong')!.textContent).toBe('—');
+    expect(unpricedTile.title).toContain('priced');
+  });
+
+  it('keeps the cost-basis tile blank when the history request fails', async () => {
+    const { container, panel } = mountPanel({
+      loadHistoryEvents: async () => {
+        throw new Error('horizon down');
+      },
+    });
+    container.querySelector<HTMLInputElement>('#ad-wallet')!.value = 'GABC';
+    await panel.refresh();
+    await flushMicrotasks();
+
+    const tile = kpiTile(container, 'PnL (cost basis)')!;
+    expect(tile.querySelector('strong')!.textContent).toBe('—');
+    expect(tile.title).toContain('could not be loaded');
+    // The portfolio itself still rendered.
+    expect(container.querySelector('#ad-status')!.textContent).toContain('Portfolio loaded.');
   });
 
   it('records a snapshot per refresh so the observed series grows', async () => {

@@ -4,12 +4,21 @@ import { buildPieChart, buildPieChartTable } from '../charts/pie-chart';
 import { PortfolioSnapshotStore } from '../services/portfolio-snapshots';
 import {
   buildBlendRow,
-  buildSoroswapRow,
   totalValue,
   allocation,
-  simulatedCostBasisPnl,
   type PositionRow,
 } from '../services/analytics.client';
+import {
+  buildCostBasisOutcome,
+  COST_BASIS_INCOMPLETE_REASON,
+  COST_BASIS_LOAD_FAILED_REASON,
+  type CostBasisOutcome,
+  type PortfolioEvent,
+  type PriceAt,
+} from '../services/cost-basis';
+import { HorizonHistoryClient } from '../services/horizon-history.client';
+import { PriceHistoryClient } from '../services/price-history.client';
+import { resolveNetwork } from '@galaxy-kj/core-stellar-sdk';
 import {
   calculateRiskProfile,
   buildRiskAlerts,
@@ -29,6 +38,10 @@ export interface DashboardDeps {
   now: () => number;
   network: string;
   loadCustomMetrics: () => Promise<CustomMetricCard[]>;
+  /** Paginated wallet history reduced to cost-basis events. */
+  loadHistoryEvents: (publicKey: string) => Promise<{ events: PortfolioEvent[]; complete: boolean }>;
+  /** Event-time USD oracle used to price every history leg. */
+  priceAt: PriceAt;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -44,6 +57,8 @@ function defaultDeps(): DashboardDeps {
     now: () => Date.now(),
     network: 'testnet',
     loadCustomMetrics: () => new CustomMetricsClient().cards(),
+    loadHistoryEvents: async () => ({ events: [], complete: false }),
+    priceAt: async () => null,
   };
 }
 
@@ -69,6 +84,8 @@ export class AnalyticsDashboardPanel {
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private customRequestId = 0;
   private seriesKey = 'portfolio';
+  private costBasisTile: HTMLElement | null = null;
+  private costBasisValue: HTMLElement | null = null;
 
   constructor(container: string | HTMLElement, deps: Partial<DashboardDeps> = {}) {
     this.container = typeof container === 'string'
@@ -80,6 +97,19 @@ export class AnalyticsDashboardPanel {
     }
 
     this.deps = { ...defaultDeps(), ...deps };
+    // Real defaults for the cost-basis tile: a paginated Horizon history walk
+    // plus the CoinGecko-backed event-time USD oracle, both cached client-side.
+    if (!deps.loadHistoryEvents || !deps.priceAt) {
+      const network = this.deps.network === 'mainnet' ? 'mainnet' : 'testnet';
+      const history = new HorizonHistoryClient({ horizonUrl: resolveNetwork(network).horizonUrl });
+      const prices = new PriceHistoryClient();
+      if (!deps.loadHistoryEvents) {
+        this.deps.loadHistoryEvents = (publicKey) => history.events(publicKey);
+      }
+      if (!deps.priceAt) {
+        this.deps.priceAt = (asset, ts) => prices.priceAt(asset, ts);
+      }
+    }
     this.render();
   }
 
@@ -178,6 +208,10 @@ export class AnalyticsDashboardPanel {
       this.byId('ad-body').hidden = false;
       this.setStatus('Portfolio loaded.', 'success');
       this.startAutoRefresh();
+
+      // First paint never waits on the (paginated, cached) Horizon history walk;
+      // the cost-basis tile fills in asynchronously once the events are priced.
+      void this.updateCostBasis(publicKey, total);
     } catch (error) {
       if (requestId !== this.requestId) return;
       this.setStatus(error instanceof Error ? error.message : 'Failed to load portfolio.', 'error');
@@ -191,6 +225,9 @@ export class AnalyticsDashboardPanel {
 
   destroy(): void {
     ++this.customRequestId;
+    // Invalidate any in-flight cost-basis walk so it cannot repopulate a tile
+    // of an already-destroyed panel.
+    ++this.requestId;
     if (this.refreshTimer !== null) {
       clearInterval(this.refreshTimer);
       this.refreshTimer = null;
@@ -204,18 +241,68 @@ export class AnalyticsDashboardPanel {
     const series = this.deps.store.series(this.seriesKey);
     const spans24h = series.length >= 2 && series[series.length - 1].ts - series[0].ts >= DAY_MS;
     const change24h = spans24h ? this.deps.store.deltaSince(this.seriesKey, DAY_MS, this.deps.now()) : null;
-    const simulated = simulatedCostBasisPnl(total);
     const apy = position.supplyAPY ?? null;
 
     const host = this.byId('ad-kpis');
     host.innerHTML = '';
+
+    // Cost-basis PnL starts blank: it is only ever filled from real priced
+    // history, never from a fallback factor.
+    const costBasis = kpi('PnL (cost basis)', '—', undefined, COST_BASIS_LOAD_FAILED_REASON);
+    this.costBasisTile = costBasis.article;
+    this.costBasisValue = costBasis.value;
+
     host.append(
-      kpi('Total value', formatUsd(total)),
-      kpi('24h change', change24h ? signed(change24h.absolute) : '—', change24h ? toneOf(change24h.absolute) : undefined),
-      kpi('PnL (since first load)', observed ? signed(observed.absolute) : '—', observed ? toneOf(observed.absolute) : undefined, 'observed'),
-      kpi('PnL (simulated)', signed(simulated.pnl), toneOf(simulated.pnl), 'simulated'),
-      kpi('Current APY', apy ? `${apy}%` : 'Unavailable'),
+      kpi('Total value', formatUsd(total)).article,
+      kpi('24h change', change24h ? signed(change24h.absolute) : '—', change24h ? toneOf(change24h.absolute) : undefined).article,
+      kpi('PnL (since first load)', observed ? signed(observed.absolute) : '—', observed ? toneOf(observed.absolute) : undefined, 'observed').article,
+      costBasis.article,
+      kpi('Current APY', apy ? `${apy}%` : 'Unavailable').article,
     );
+  }
+
+  private async updateCostBasis(publicKey: string, currentValueUsd: number): Promise<void> {
+    const requestId = this.requestId;
+    let outcome: CostBasisOutcome;
+    try {
+      const history = await this.deps.loadHistoryEvents(publicKey);
+      outcome = await buildCostBasisOutcome(history.events, currentValueUsd, this.deps.priceAt);
+      if (!history.complete) {
+        outcome = {
+          status: 'incomplete',
+          costBasisUsd: null,
+          pnlUsd: null,
+          reason: COST_BASIS_INCOMPLETE_REASON,
+        };
+      }
+    } catch {
+      outcome = {
+        status: 'incomplete',
+        costBasisUsd: null,
+        pnlUsd: null,
+        reason: COST_BASIS_LOAD_FAILED_REASON,
+      };
+    }
+
+    // A newer refresh or a destroyed panel must not backfill a stale tile.
+    if (requestId !== this.requestId) return;
+    this.applyCostBasis(outcome);
+  }
+
+  private applyCostBasis(outcome: CostBasisOutcome): void {
+    const tile = this.costBasisTile;
+    const value = this.costBasisValue;
+    if (!tile || !value) return;
+
+    tile.title = outcome.reason;
+    if (outcome.pnlUsd === null) {
+      value.textContent = '—';
+      value.className = 'analytics-num';
+      return;
+    }
+
+    value.textContent = signed(outcome.pnlUsd);
+    value.className = `analytics-num analytics-tone--${toneOf(outcome.pnlUsd)}`;
   }
 
   private renderCharts(rows: PositionRow[]): void {
@@ -332,21 +419,40 @@ export class AnalyticsDashboardPanel {
   }
 }
 
-function kpi(label: string, value: string, tone?: RiskTone, badge?: string): HTMLElement {
+interface KpiView {
+  article: HTMLElement;
+  value: HTMLElement;
+}
+
+function kpi(label: string, value: string, tone?: RiskTone, badge?: string): KpiView {
   const article = document.createElement('article');
   article.className = 'analytics-kpi';
 
   const labelEl = document.createElement('span');
   labelEl.className = 'analytics-kpi-label';
   labelEl.textContent = label;
-  if (badge) labelEl.append(' ', simBadge(badge));
 
   const valueEl = document.createElement('strong');
   valueEl.className = `analytics-num${tone ? ` analytics-tone--${tone}` : ''}`;
   valueEl.textContent = value;
 
-  article.append(labelEl, valueEl);
-  return article;
+  article.append(labelEl);
+
+  if (badge === 'observed') {
+    labelEl.append(' ', simBadge('observed'));
+  } else if (badge) {
+    // Tooltip-carrying tile (cost basis): the reason explains what the value
+    // is built from, or why nothing could be shown for this wallet.
+    article.title = badge;
+    const hint = document.createElement('span');
+    hint.className = 'analytics-kpi-hint';
+    hint.textContent = '?';
+    hint.title = badge;
+    article.append(hint);
+  }
+
+  article.append(valueEl);
+  return { article, value: valueEl };
 }
 
 function simBadge(text: string): HTMLSpanElement {
