@@ -45,13 +45,17 @@ import {
 
 import {
   BlendPoolConfig,
-  BlendPosition,
   BlendReserveData,
   LiquidationOpportunity,
-  LiquidationResult,
-  BlendSupplyPosition,
-  BlendBorrowPosition
+  LiquidationResult
 } from './blend-types.js';
+import {
+  buildPositionFromPositions,
+  computeLiquidationProfitUSD,
+  derivePoolFactors,
+  extractCollateralFromTxResult,
+  extractHealthFactorFromSimulation
+} from './blend-calculations.js';
 
 /**
  * Blend Protocol implementation
@@ -64,6 +68,7 @@ export class BlendProtocol extends BaseProtocol {
   private poolContract: Contract | null = null;
   private poolConfig: BlendPoolConfig | null = null;
   private blendPool: Pool | null = null;
+  private poolOracle: unknown = null;
   private blendNetwork: Network;
   private poolConfigExpiresAt = 0;
   private poolConfigLoad: Promise<void> | null = null;
@@ -573,7 +578,8 @@ export class BlendProtocol extends BaseProtocol {
       const poolAddress = this.getContractAddress('pool');
       try {
         const positions = await Positions.load(this.blendNetwork, poolAddress, address);
-        return this.convertPositionsToPosition(positions, address);
+        const oracle = this.blendPool?.reserves?.size ? await this.blendPool.loadOracle() : null;
+        return this.convertPositionsToPosition(positions, address, oracle);
       } catch (positionsError) {
         console.warn('Positions.load failed:', positionsError);
       }
@@ -628,24 +634,26 @@ export class BlendProtocol extends BaseProtocol {
       // Get position data first
       const position = await this.getPosition(address);
 
-      // Calculate health factor from position data
-      // Health Factor = Total Collateral Value / Total Debt Value
       const collateralValue = parseFloat(position.collateralValue) || 0;
       const debtValue = parseFloat(position.debtValue) || 0;
+      const factors = derivePoolFactors(this.blendPool, this.poolConfig);
 
-      let healthFactorValue = '∞'; // Infinite if no debt
+      let healthFactorValue = '∞';
       let isHealthy = true;
 
       if (debtValue > 0) {
-        const hf = collateralValue / debtValue;
+        const poolHf = Number(position.healthFactor);
+        const hf = this.blendPool?.reserves?.size && Number.isFinite(poolHf) && poolHf > 0
+          ? poolHf
+          : collateralValue / debtValue;
         healthFactorValue = hf.toFixed(4);
-        isHealthy = hf >= 1.0; // Health factor >= 1.0 is healthy
+        isHealthy = hf >= 1.0;
       }
 
       return {
         value: healthFactorValue,
-        liquidationThreshold: '0.85', // Typical Blend threshold
-        maxLTV: '0.75', // Typical max LTV
+        liquidationThreshold: factors.liquidationThreshold,
+        maxLTV: factors.maxLTV,
         isHealthy
       };
     } catch (error) {
@@ -732,8 +740,20 @@ export class BlendProtocol extends BaseProtocol {
       // Wait for confirmation
       const result = await this.waitForTransaction(response.hash);
 
-      // Parse liquidation result
-      const collateralReceived = this.parseLiquidationResult(result);
+      const collateralAddress = this.assetToContractAddress(collateralAsset);
+      const debtAddress = this.assetToContractAddress(debtAsset);
+      const collateralReceived = this.parseLiquidationResult(
+        result,
+        collateralAddress,
+        liquidatorAddress
+      );
+      const profitCalc = await computeLiquidationProfitUSD(
+        this.blendPool,
+        debtAddress,
+        debtAmount,
+        collateralAddress,
+        collateralReceived
+      );
 
       return {
         txHash: response.hash,
@@ -742,7 +762,8 @@ export class BlendProtocol extends BaseProtocol {
         debtAmount,
         collateralAsset,
         collateralAmount: collateralReceived,
-        profitUSD: '0', // Calculate actual profit
+        profitUSD: profitCalc.profitUSD,
+        ...(profitCalc.reason ? { profitUnavailableReason: profitCalc.reason } : {}),
         timestamp: new Date()
       };
     } catch (error) {
@@ -1179,8 +1200,13 @@ export class BlendProtocol extends BaseProtocol {
     }
 
     const positions = Positions.fromScVal(simulatedTx.result.retval);
+    const oracle = this.blendPool?.reserves?.size
+      ? (this.poolOracle ??= await this.blendPool.loadOracle())
+      : null;
+    if (oracle) {
+      return buildPositionFromPositions(positions, address, this.blendPool, oracle, this.poolConfig).position;
+    }
     const poolUser = new PoolUser(address, positions, new Map());
-
     return this.convertPoolUserToPosition(poolUser, address);
   }
 
@@ -1289,51 +1315,18 @@ export class BlendProtocol extends BaseProtocol {
    * @param {string} address - User address
    * @returns {Position}
    */
-  private convertPositionsToPosition(positions: Positions, address: string): Position {
-    const supplied: PositionBalance[] = [];
-    const borrowed: PositionBalance[] = [];
-
-    // Convert collateral positions
-    for (const [reserveId, amount] of positions.collateral) {
-      if (amount > 0n) {
-        supplied.push({
-          asset: { type: 'credit_alphanum4', code: `R${reserveId}`, issuer: '' },
-          amount: amount.toString(),
-          valueUSD: '0'
-        });
-      }
-    }
-
-    // Convert supply positions (non-collateral)
-    for (const [reserveId, amount] of positions.supply) {
-      if (amount > 0n) {
-        supplied.push({
-          asset: { type: 'credit_alphanum4', code: `S${reserveId}`, issuer: '' },
-          amount: amount.toString(),
-          valueUSD: '0'
-        });
-      }
-    }
-
-    // Convert liability positions
-    for (const [reserveId, amount] of positions.liabilities) {
-      if (amount > 0n) {
-        borrowed.push({
-          asset: { type: 'credit_alphanum4', code: `D${reserveId}`, issuer: '' },
-          amount: amount.toString(),
-          valueUSD: '0'
-        });
-      }
-    }
-
-    return {
+  private convertPositionsToPosition(
+    positions: Positions,
+    address: string,
+    poolOracle: unknown = this.poolOracle
+  ): Position {
+    return buildPositionFromPositions(
+      positions,
       address,
-      supplied,
-      borrowed,
-      healthFactor: borrowed.length > 0 ? '0' : '∞',
-      collateralValue: '0',
-      debtValue: '0'
-    };
+      this.blendPool,
+      poolOracle,
+      this.poolConfig
+    ).position;
   }
 
   /**
@@ -1343,25 +1336,19 @@ export class BlendProtocol extends BaseProtocol {
    * @returns {string} Collateral amount received
    */
   private parseLiquidationResult(
-    _result: rpc.Api.GetTransactionResponse
+    result: rpc.Api.GetTransactionResponse,
+    collateralContractAddress?: string,
+    liquidatorAddress?: string
   ): string {
-    // In a real implementation, parse actual collateral received
-    return '0';
+    return extractCollateralFromTxResult(result, collateralContractAddress, liquidatorAddress);
   }
 
-  /**
-   * Parse health factor data from simulation result
-   * @private
-   * @param {unknown} simulation - Simulation or raw result
-   * @returns {HealthFactor}
-   */
   private parseHealthFactorData(simulation: unknown): HealthFactor {
-    // In a real implementation, parse actual health factor from simulation result
-    return {
-      value: '0',
-      liquidationThreshold: '0.85',
-      maxLTV: '0.75',
-      isHealthy: true
-    };
+    return extractHealthFactorFromSimulation(
+      simulation,
+      this.blendPool,
+      this.poolOracle,
+      this.poolConfig
+    );
   }
 }

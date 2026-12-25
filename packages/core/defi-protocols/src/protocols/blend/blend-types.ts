@@ -160,8 +160,10 @@ export interface LiquidationResult {
   collateralAsset: Asset;
   /** Amount of collateral received */
   collateralAmount: string;
-  /** Profit in USD */
-  profitUSD: string;
+  /** Net liquidation profit in USD, or null when oracle pricing is unavailable */
+  profitUSD: string | null;
+  /** Reason when profitUSD cannot be priced through the oracle */
+  profitUnavailableReason?: string;
   /** Timestamp */
   timestamp: Date;
 }
