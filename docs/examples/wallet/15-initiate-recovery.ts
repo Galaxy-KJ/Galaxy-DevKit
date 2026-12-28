@@ -85,21 +85,29 @@ async function initiateRecovery() {
   // Step 2: Guardians approve
   console.log('👥 Step 2: Guardian approvals...');
   
-  // Guardian 1 approves
+  // Guardian 1 approves by signing the canonical payload
   console.log('   Guardian 1 approving...');
+  const payload1 = recovery.getApprovalPayload(recoveryRequest.id);
+  const signature1 = guardian1
+    .sign(Buffer.from(payload1, 'utf8'))
+    .toString('base64');
   const approval1 = await recovery.guardianApprove(
     recoveryRequest.id,
     guardian1.publicKey(),
-    guardian1.secret()
+    signature1
   );
   console.log(`   ✅ Guardian 1 approved at ${approval1.approvedAt.toISOString()}`);
 
-  // Guardian 2 approves
+  // Guardian 2 approves by signing the canonical payload
   console.log('   Guardian 2 approving...');
+  const payload2 = recovery.getApprovalPayload(recoveryRequest.id);
+  const signature2 = guardian2
+    .sign(Buffer.from(payload2, 'utf8'))
+    .toString('base64');
   const approval2 = await recovery.guardianApprove(
     recoveryRequest.id,
     guardian2.publicKey(),
-    guardian2.secret()
+    signature2
   );
   console.log(`   ✅ Guardian 2 approved at ${approval2.approvedAt.toISOString()}\n`);
 

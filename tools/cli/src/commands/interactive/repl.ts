@@ -15,6 +15,7 @@ import { HistoryManager, getHistoryManager } from './history.js';
 import { AutocompleteManager, getAutocompleteManager } from './autocomplete.js';
 import { WorkflowManager, getWorkflowManager } from './workflows.js';
 import { readLineWithHistory } from './tty-line-reader.js';
+import { isCommandExitError } from '../../utils/command-runner.js';
 
 /** Default REPL configuration */
 const DEFAULT_REPL_CONFIG: ReplConfig = {
@@ -465,8 +466,13 @@ export class GalaxyRepl {
         return { success: true };
       } catch (error) {
         const err = error as Error;
-        // Don't print error if it's a commander error (already printed)
-        if (!err.message.includes('commander')) {
+        // A command that exited zero is a success, even if it unwound here.
+        if (isCommandExitError(err) && err.exitCode === 0) {
+          return { success: true };
+        }
+        // Don't print an error the command already printed: a commander error,
+        // or a command that exited nonzero inside the session.
+        if (!err.message.includes('commander') && !isCommandExitError(err)) {
           console.error(chalk.red('Error:'), err.message);
         }
         return { success: false, error: err };

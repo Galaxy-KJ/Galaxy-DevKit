@@ -110,6 +110,27 @@ describe('GalaxyRepl', () => {
       errSpy.mockRestore();
     });
 
+    it('records a nonzero command exit as a failure without printing it twice', async () => {
+      const errSpy = jest.spyOn(console, 'error').mockImplementation();
+      const { CommandExitError } = require('../../src/utils/command-runner');
+      repl.setCommandExecutor(async () => {
+        throw new CommandExitError(1);
+      });
+      const result = await repl.executeCommand('wallet create --name dup');
+      expect(result.success).toBe(false);
+      expect(result.error).toBeInstanceOf(CommandExitError);
+      expect(errSpy).not.toHaveBeenCalled();
+      errSpy.mockRestore();
+    });
+
+    it('treats a zero command exit as success', async () => {
+      const { CommandExitError } = require('../../src/utils/command-runner');
+      repl.setCommandExecutor(async () => {
+        throw new CommandExitError(0);
+      });
+      await expect(repl.executeCommand('wallet create --name ok')).resolves.toMatchObject({ success: true });
+    });
+
     it('does not throw when executor throws', async () => {
       const errSpy = jest.spyOn(console, 'error').mockImplementation();
       repl.setCommandExecutor(async () => {
