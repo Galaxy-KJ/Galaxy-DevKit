@@ -39,6 +39,7 @@ const SYMBOL_TO_COIN_ID: Record<string, string> = {
   COMP: 'compound-governance-token',
   SUSHI: 'sushi',
   YFI: 'yearn-finance',
+  XNO: 'nano',
 };
 
 /**

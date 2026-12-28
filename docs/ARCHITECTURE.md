@@ -1828,11 +1828,13 @@ sequenceDiagram
     NS->>G3: Approval Request
     NS->>Owner: Recovery Initiated
     
-    G1->>SR: guardianApprove(requestId, guardianKey)
+    G1->>SR: guardianApprove(requestId, guardianPublicKey, signature)
+    SR->>SR: verifyApprovalSignature()
     SR->>SR: checkThreshold()
     SR->>NS: notifyOwner(Threshold Reached)
     
-    G2->>SR: guardianApprove(requestId, guardianKey)
+    G2->>SR: guardianApprove(requestId, guardianPublicKey, signature)
+    SR->>SR: verifyApprovalSignature()
     SR->>SR: checkThreshold()
     SR->>SR: thresholdReached = true
     SR->>SR: startTimeLock()
@@ -1845,9 +1847,9 @@ sequenceDiagram
     
     Note over SR,Stellar: Time-Lock Expires
     
-    Owner->>SR: completeRecovery(requestId, secretKey)
+    SR->>SR: completeRecovery(requestId, guardianSignatures)
     SR->>Stellar: executeRecoveryOnStellar()
-    Stellar->>Stellar: Multi-Sig Transaction
+    Stellar->>Stellar: Multi-Sig setOptions Transaction
     Stellar-->>SR: Transaction Hash
     SR->>NS: notifyAll(Recovery Executed)
     NS->>Owner: Recovery Completed

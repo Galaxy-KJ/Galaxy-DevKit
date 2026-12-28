@@ -10,12 +10,13 @@
     "packages/*/*/*"
   ],
   "scripts": {
-    "build": "lerna run build --scope @galaxy-kj/api-logger --scope @galaxy-kj/core-oracles --scope @galaxy-kj/core-defi-protocols --scope @galaxy-kj/core-stellar-sdk --scope @galaxy-kj/core-invisible-wallet --scope @galaxy-kj/core-automation --scope @galaxy-kj/frontend --scope @galaxy-kj/cli || (exit 0)",
+    "build": "lerna run build --scope @galaxy-kj/api-logger --scope @galaxy-kj/core-oracles --scope @galaxy-kj/core-defi-protocols --scope @galaxy-kj/core-stellar-sdk --scope @galaxy-kj/core-invisible-wallet --scope @galaxy-kj/core-automation --scope @galaxy-kj/frontend --scope @galaxy-kj/cli",
     "dev": "lerna run dev",
     "deploy": "lerna run deploy",
     "lint": "npm run lint --prefix packages/core/wallet/auth && lerna run lint",
     "lint:fix": "npm run lint:fix --prefix packages/core/wallet/auth && lerna run lint:fix --if-present",
-    "type-check": "lerna run type-check --scope @galaxy-kj/core-defi-protocols --scope @galaxy-kj/core-oracles --scope @galaxy-kj/core-stellar-sdk --scope @galaxy-kj/core-invisible-wallet --scope @galaxy-kj/core-automation --scope @galaxy-kj/frontend --scope @galaxy-kj/cli || (exit 0)",
+    "build:deps": "lerna run build --scope @galaxy-kj/api-logger --scope @galaxy-kj/core-stellar-sdk --scope @galaxy-kj/core-oracles --scope @galaxy-kj/core-defi-protocols --scope @galaxy-kj/core-wallet",
+    "type-check": "npm run build:deps && lerna run type-check --scope @galaxy-kj/core-defi-protocols --scope @galaxy-kj/core-oracles --scope @galaxy-kj/core-stellar-sdk --scope @galaxy-kj/core-invisible-wallet --scope @galaxy-kj/core-automation --scope @galaxy-kj/frontend --scope @galaxy-kj/cli --scope @galaxy-kj/api-rest --scope @galaxy-kj/api-websocket --scope @galaxy-kj/sdk-typescript",
     "clean": "lerna run clean",
     "bootstrap": "lerna bootstrap",
     "bump": "lerna version",

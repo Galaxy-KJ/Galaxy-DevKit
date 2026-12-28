@@ -19,19 +19,13 @@ Call once, signed by `admin`. A second call fails with `AlreadyInitialized`.
 
 Deploy and `initialize` are separate transactions, because soroban-sdk 21 has no constructor. Until `initialize` lands, anyone can call it with their own admin and token, so run the two back to back and check `get_admin` afterwards.
 
-The soroban-sdk 21 VM rejects wasm that uses the `reference-types` feature, which Rust 1.82 and later enable by default for `wasm32-unknown-unknown` (the contract fails to load with "reference-types not enabled"). Build with Rust 1.81. Current releases of some dependencies need a newer compiler, so resolve the lockfile for 1.81 first (`ethnum` does not declare its minimum Rust version, hence the manual pin). The lockfile step needs Cargo 1.84 or later, since older Cargo ignores `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS`, so it runs on `stable`:
+The contract is a member of the Cargo workspace in `packages/contracts`, which pins the Rust toolchain (`rust-toolchain.toml`) and the lockfile, and builds every contract into the shared `packages/contracts/target` directory. Build for `wasm32v1-none`: unlike `wasm32-unknown-unknown` on Rust 1.82 and later, it does not enable the `reference-types` feature, which the soroban-sdk 21 VM rejects ("reference-types not enabled"). Run from `packages/contracts`:
 
 ```bash
-rustup toolchain install stable
-rustup toolchain install 1.81.0 --target wasm32-unknown-unknown
-CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback \
-  RUSTC="$(rustup which --toolchain 1.81.0 rustc)" cargo +stable generate-lockfile
-cargo update -p ethnum --precise 1.5.0
-cargo +1.81.0 build --target wasm32-unknown-unknown --release
-stellar contract optimize --wasm target/wasm32-unknown-unknown/release/vesting.wasm
+stellar contract build --package vesting
 
 stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/vesting.optimized.wasm \
+  --wasm target/wasm32v1-none/release/vesting.wasm \
   --source admin --network testnet
 # -> CONTRACT_ID
 
@@ -137,8 +131,4 @@ cd packages/contracts/vesting
 cargo test
 ```
 
-`Cargo.lock` is not committed. If a fresh resolve picks `ed25519-dalek 3.x`, `soroban-env-host 21.2.1` fails to compile; pin it back with:
-
-```bash
-cargo update -p ed25519-dalek@3.0.0 --precise 2.2.0
-```
+The contracts share the Cargo workspace in `packages/contracts`, whose committed `Cargo.lock` pins `ed25519-dalek` to 2.x (`soroban-env-host 21.2.1` does not compile against 3.x). CI runs fmt, clippy, tests and `stellar contract build` for every contract (`.github/workflows/contracts.yml`).

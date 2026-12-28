@@ -39,12 +39,6 @@ function validateAsset(value: unknown): true | string {
   return true;
 }
 
-function validatePassword(value: unknown): true | string {
-  const v = String(value ?? '');
-  if (v.length < 8) return 'Password must be at least 8 characters';
-  return true;
-}
-
 function validateMemo(value: unknown): true | string {
   const v = String(value ?? '');
   if (Buffer.byteLength(v, 'utf8') > 28) return 'Memo must be 28 bytes or fewer (UTF-8)';
@@ -53,6 +47,11 @@ function validateMemo(value: unknown): true | string {
 
 function networkFlag(network: unknown): string[] {
   return network === 'mainnet' ? ['--mainnet'] : ['--testnet'];
+}
+
+/** `wallet create|import` encrypt by default and only define `--no-encrypt`. */
+function encryptFlag(encrypt: unknown): string[] {
+  return encrypt === false ? ['--no-encrypt'] : [];
 }
 
 function pushFlag(out: string[], flag: string, value: unknown): void {
@@ -86,26 +85,21 @@ export const createWalletFlow: PromptFlow = {
     },
     {
       name: 'encrypt',
-      message: 'Encrypt the secret key with a password?',
+      message: 'Encrypt the secret key with a password? (you will be asked for it next, hidden)',
       type: 'confirm',
       default: true,
     },
-    {
-      name: 'password',
-      message: 'Password (min 8 chars):',
-      type: 'password',
-      when: (a) => a.encrypt === true,
-      validate: validatePassword,
-    },
   ],
-  buildArgs: (a) => {
-    const args = ['wallet', 'create', '--name', String(a.name), ...networkFlag(a.network)];
-    if (a.encrypt) {
-      args.push('--encrypt');
-      pushFlag(args, '--password', a.password);
-    }
-    return args;
-  },
+  // Secrets are never put in argv: `wallet create` asks for the password
+  // itself with a hidden prompt.
+  buildArgs: (a) => [
+    'wallet',
+    'create',
+    '--name',
+    String(a.name),
+    ...networkFlag(a.network),
+    ...encryptFlag(a.encrypt),
+  ],
   summarize: (a): SummaryLine[] => [
     { label: 'Name', value: String(a.name) },
     { label: 'Network', value: String(a.network) },
@@ -126,12 +120,6 @@ export const importWalletFlow: PromptFlow = {
       validate: validateWalletName,
     },
     {
-      name: 'secretKey',
-      message: 'Secret key (S…):',
-      type: 'password',
-      validate: (v) => (String(v ?? '').trim() ? true : 'Secret key is required'),
-    },
-    {
       name: 'network',
       message: 'Network:',
       type: 'list',
@@ -147,34 +135,22 @@ export const importWalletFlow: PromptFlow = {
       type: 'confirm',
       default: true,
     },
-    {
-      name: 'password',
-      message: 'Password (min 8 chars):',
-      type: 'password',
-      when: (a) => a.encrypt === true,
-      validate: validatePassword,
-    },
   ],
-  buildArgs: (a) => {
-    const args = [
-      'wallet',
-      'import',
-      String(a.secretKey),
-      '--name',
-      String(a.name),
-      ...networkFlag(a.network),
-    ];
-    if (a.encrypt) {
-      args.push('--encrypt');
-      pushFlag(args, '--password', a.password);
-    }
-    return args;
-  },
+  // Secrets are never put in argv: `wallet import` asks for the secret key
+  // (and the password, when encrypting) itself with hidden prompts.
+  buildArgs: (a) => [
+    'wallet',
+    'import',
+    '--name',
+    String(a.name),
+    ...networkFlag(a.network),
+    ...encryptFlag(a.encrypt),
+  ],
   summarize: (a): SummaryLine[] => [
     { label: 'Name', value: String(a.name) },
     { label: 'Network', value: String(a.network) },
     { label: 'Encrypted', value: a.encrypt ? 'yes' : 'no' },
-    { label: 'Secret', value: '••• (hidden)' },
+    { label: 'Secret', value: 'asked next (hidden)' },
   ],
 };
 

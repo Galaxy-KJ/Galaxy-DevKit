@@ -34,6 +34,7 @@ const SYMBOL_TO_CMC_ID: Record<string, number> = {
      COMP: 5692,
      SUSHI: 6758,
      YFI: 5864,
+     XNO: 1567,
 };
 
 export class CoinMarketCapSource implements IOracleSource {
