@@ -2,9 +2,23 @@
 
 use super::*;
 use soroban_sdk::{
-    testutils::{storage::Instance as _, Address as _, Ledger as _},
-    vec, Address, Env, Symbol,
+    testutils::{storage::Instance as _, Address as _, Events as _, Ledger as _},
+    vec, Address, Env, FromVal, Symbol, Val, Vec,
 };
+
+/// Events published by `contract` whose first topic is `name`.
+fn events_named(env: &Env, contract: &Address, name: &str) -> Vec<(Vec<Val>, Val)> {
+    let mut out = Vec::new(env);
+    let expected = Symbol::new(env, name);
+    for (c, topics, data) in env.events().all().iter() {
+        if &c == contract
+            && Symbol::from_val(env, &topics.get(0).unwrap()) == expected
+        {
+            out.push_back((topics, data));
+        }
+    }
+    out
+}
 
 fn setup() -> (Env, Address, Address, Address) {
     let env = Env::default();
@@ -297,6 +311,99 @@ fn test_get_share_value_after_deposit() {
 
     // 1:1 ratio → share value = 1e7 (scaled by 1e7)
     assert_eq!(client.get_share_value(), 10_000_000u64);
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_initialize_emits_event() {
+    let (env, contract_id, admin, asset) = setup();
+    let client = YieldVaultContractClient::new(&env, &contract_id);
+    client.initialize(&admin, &asset);
+
+    let events = events_named(&env, &contract_id, "init");
+    assert_eq!(events.len(), 1);
+    let (_, data) = events.get(0).unwrap();
+    let (event_admin, event_asset): (Address, Address) = FromVal::from_val(&env, &data);
+    assert_eq!((event_admin, event_asset), (admin, asset));
+}
+
+#[test]
+fn test_deposit_emits_event() {
+    let (env, contract_id, admin, asset) = setup();
+    let client = YieldVaultContractClient::new(&env, &contract_id);
+    client.initialize(&admin, &asset);
+    let user = Address::generate(&env);
+    client.deposit(&user, &1_000u64);
+
+    let events = events_named(&env, &contract_id, "deposit");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), user);
+    let (depositor, amount, shares): (Address, u64, u64) = FromVal::from_val(&env, &data);
+    assert_eq!((depositor, amount, shares), (user, 1_000, 1_000));
+}
+
+#[test]
+fn test_withdraw_emits_event() {
+    let (env, contract_id, admin, asset) = setup();
+    let client = YieldVaultContractClient::new(&env, &contract_id);
+    client.initialize(&admin, &asset);
+    let user = Address::generate(&env);
+    let shares = client.deposit(&user, &1_000u64);
+    client.withdraw(&user, &shares);
+
+    let events = events_named(&env, &contract_id, "withdraw");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), user);
+    let (owner, event_shares, assets_returned): (Address, u64, u64) =
+        FromVal::from_val(&env, &data);
+    assert_eq!((owner, event_shares, assets_returned), (user, 1_000, 1_000));
+}
+
+#[test]
+fn test_harvest_emits_event() {
+    let (env, contract_id, admin, asset) = setup();
+    let client = YieldVaultContractClient::new(&env, &contract_id);
+    client.initialize(&admin, &asset);
+    client.harvest(&500u64);
+
+    let events = events_named(&env, &contract_id, "harvest");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), admin);
+    let (event_admin, yield_amount, total_assets): (Address, u64, u64) =
+        FromVal::from_val(&env, &data);
+    assert_eq!((event_admin, yield_amount, total_assets), (admin, 500, 500));
+}
+
+#[test]
+fn test_set_strategies_emits_event() {
+    let (env, contract_id, admin, asset) = setup();
+    let client = YieldVaultContractClient::new(&env, &contract_id);
+    client.initialize(&admin, &asset);
+
+    let strategies = vec![
+        &env,
+        StrategyAllocation {
+            name: Symbol::new(&env, "blend_usdc"),
+            strategy_type: StrategyType::Blend,
+            contract_address: Address::generate(&env),
+            weight_bps: 10_000,
+            active: true,
+        },
+    ];
+    client.set_strategies(&strategies);
+
+    let events = events_named(&env, &contract_id, "strategies_set");
+    assert_eq!(events.len(), 1);
+    let (topics, data) = events.get(0).unwrap();
+    assert_eq!(Address::from_val(&env, &topics.get(1).unwrap()), admin);
+    let event_strategies: Vec<StrategyAllocation> = FromVal::from_val(&env, &data);
+    assert_eq!(event_strategies, strategies);
 }
 
 // ---------------------------------------------------------------------------

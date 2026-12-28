@@ -310,6 +310,22 @@ impl TimelockContract {
         compute_hash(&env, &target, &fn_name, &args, eta)
     }
 
+    /// Replaces the admin. Signed by the current admin.
+    ///
+    /// Errors: `NotInitialized`.
+    ///
+    /// Emits `("admin_changed", old_admin)` with data `(old_admin, new_admin)`.
+    pub fn set_admin(env: Env, new_admin: Address) {
+        let old_admin = require_admin(&env);
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        bump_instance(&env);
+
+        env.events().publish(
+            (Symbol::new(&env, "admin_changed"), old_admin.clone()),
+            (old_admin, new_admin),
+        );
+    }
+
     /// Returns the admin.
     ///
     /// Errors: `NotInitialized`.

@@ -7,7 +7,7 @@ use soroban_sdk::{
         storage::{Instance as _, Persistent as _},
         Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke,
     },
-    vec, Address, Env, IntoVal, Symbol, Val, Vec,
+    vec, Address, Env, FromVal, IntoVal, Symbol, Val, Vec,
 };
 
 const MIN_DELAY: u64 = 3_600;
@@ -594,6 +594,46 @@ fn test_revoke_executed_fails() {
         s.timelock.try_revoke_transaction(&tx_hash),
         Err(Ok(err(TimelockError::NotQueued)))
     );
+}
+
+#[test]
+fn test_set_admin_emits_admin_changed() {
+    let s = setup(true);
+    let new_admin = Address::generate(&s.env);
+
+    s.timelock.set_admin(&new_admin);
+    assert_eq!(s.timelock.get_admin(), new_admin);
+
+    let last = s.env.events().all().last().unwrap();
+    assert_eq!(last.0, s.timelock_id);
+    let topics = last.1;
+    assert_eq!(topics.len(), 2);
+    assert_eq!(
+        Symbol::from_val(&s.env, &topics.get(0).unwrap()),
+        Symbol::new(&s.env, "admin_changed")
+    );
+    assert_eq!(
+        Address::from_val(&s.env, &topics.get(1).unwrap()),
+        s.admin
+    );
+    let (old_admin, event_new_admin): (Address, Address) =
+        FromVal::from_val(&s.env, &last.2);
+    assert_eq!((old_admin, event_new_admin), (s.admin.clone(), new_admin));
+}
+
+#[test]
+fn test_non_admin_cannot_set_admin() {
+    let s = setup(false);
+    let attacker = Address::generate(&s.env);
+    let new_admin = Address::generate(&s.env);
+    sign(
+        &s,
+        &attacker,
+        "set_admin",
+        (new_admin.clone(),).into_val(&s.env),
+    );
+    assert!(s.timelock.try_set_admin(&new_admin).is_err());
+    assert_eq!(s.timelock.get_admin(), s.admin);
 }
 
 // ---------------------------------------------------------------------------

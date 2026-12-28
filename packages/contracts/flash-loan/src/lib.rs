@@ -24,6 +24,8 @@
 
 #![no_std]
 
+mod events;
+
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short, token, Address, Bytes, Env, IntoVal, Symbol,
 };
@@ -92,6 +94,7 @@ impl FlashLoanContract {
         storage.set(&TOKEN, &token);
         storage.set(&FEE_BPS, &DEFAULT_FEE_BPS);
         storage.extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::init(&env, &admin, &token);
     }
 
     // -----------------------------------------------------------------------
@@ -153,6 +156,8 @@ impl FlashLoanContract {
         if post_balance < required {
             panic!("flash loan not repaid");
         }
+
+        events::loan(&env, &receiver, amount, fee);
     }
 
     // -----------------------------------------------------------------------
@@ -174,6 +179,7 @@ impl FlashLoanContract {
         let contract_address = env.current_contract_address();
 
         token::Client::new(&env, &token).transfer(&depositor, &contract_address, &amount);
+        events::deposit(&env, &depositor, amount);
     }
 
     /// Withdraw tokens from the pool.  Only callable by the admin.
@@ -191,6 +197,7 @@ impl FlashLoanContract {
         let contract_address = env.current_contract_address();
 
         token::Client::new(&env, &token).transfer(&contract_address, &admin, &amount);
+        events::withdraw(&env, &admin, amount);
     }
 
     // -----------------------------------------------------------------------
@@ -211,6 +218,7 @@ impl FlashLoanContract {
 
         storage.set(&FEE_BPS, &fee_bps);
         storage.extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+        events::fee_set(&env, &admin, fee_bps);
     }
 
     // -----------------------------------------------------------------------
