@@ -48,6 +48,25 @@ export interface WalletInfo {
     encrypted?: boolean;
 }
 
+/**
+ * Return a safe, non-sensitive reason string for a file read/parse failure.
+ *
+ * JSON parser errors can include excerpts of the file content (which may
+ * contain plaintext key material if the file is malformed).  Rather than
+ * forwarding the raw error message to logs or stdout we categorise it into
+ * one of a small set of allowlisted codes so no wallet data leaks.
+ */
+function safeReadErrorReason(e: unknown): string {
+    if (!(e instanceof Error)) return 'unknown error';
+    const code = (e as NodeJS.ErrnoException).code;
+    // Allowlisted filesystem error codes are safe to surface.
+    const safeCodes = ['ENOENT', 'EACCES', 'EPERM', 'EISDIR', 'ENOTDIR'];
+    if (code && safeCodes.includes(code)) return code;
+    // JSON.parse throws SyntaxError — report as 'invalid JSON'.
+    if (e instanceof SyntaxError || e.name === 'SyntaxError') return 'invalid JSON';
+    return 'read error';
+}
+
 export class WalletStorage {
     private walletsDir: string;
 
@@ -218,7 +237,9 @@ export class WalletStorage {
                 });
             } catch (e) {
                 // Report unreadable wallet files instead of skipping them silently.
-                const reason = e instanceof Error ? e.message : String(e);
+                // Use only a safe reason code — never forward the raw error message,
+                // which can contain excerpts of malformed file content.
+                const reason = safeReadErrorReason(e);
                 console.error(
                     `Warning: skipping unreadable wallet file '${file}' in ${this.walletsDir}: ${reason}`
                 );
@@ -251,7 +272,9 @@ export class WalletStorage {
                     });
                 } catch (e) {
                     // Report unreadable wallet files instead of skipping them silently.
-                    const reason = e instanceof Error ? e.message : String(e);
+                    // Use only a safe reason code — never forward the raw error message,
+                    // which can contain excerpts of malformed file content.
+                    const reason = safeReadErrorReason(e);
                     console.error(
                         `Warning: skipping unreadable wallet file '${file}' in ${this.walletsDir}: ${reason}`
                     );

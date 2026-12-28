@@ -38,6 +38,13 @@ async function getBiometricConfigPath(): Promise<string> {
 /**
  * Guard for both subcommands. Without `--experimental` the command refuses
  * to run, so the command cannot be mistaken for a hardened feature.
+ *
+ * NOTE: Commander retains parsed option values on a subcommand object when
+ * the same instance is reused across multiple `parseAsync` calls (e.g. the
+ * interactive REPL). This function intentionally reads the value that
+ * Commander has already populated into `options` for *this* invocation, so
+ * the caller must reset `options.experimental` between invocations when
+ * running in a REPL.  See `clearSignOptions()` / `clearSetupOptions()`.
  */
 function requireExperimental(options: any): void {
     if (options.experimental) return;
@@ -54,10 +61,23 @@ function printNoBiometricWarning(): void {
     console.error(chalk.yellow('This command only gates signing behind the wallet password.'));
 }
 
-function isNonInteractiveFlag(): boolean {
+/** True when running in a non-interactive context (CI, --json, --non-interactive). */
+function isNonInteractive(options: any): boolean {
+    if (options.json) return true;
     const args = process.argv.slice(2);
-    if (args.includes('--non-interactive') || args.includes('--json')) return true;
+    if (args.includes('--non-interactive')) return true;
     return !!(process.env.CI || process.env.NON_INTERACTIVE);
+}
+
+/** Validate network string; throw for unsupported values. */
+function resolveNetwork(raw: string): 'testnet' | 'mainnet' {
+    const lower = raw.toLowerCase();
+    if (lower === 'testnet' || lower === 'mainnet') {
+        return lower as 'testnet' | 'mainnet';
+    }
+    throw new Error(
+        `Unsupported network "${raw}". Use "testnet" or "mainnet".`
+    );
 }
 
 export const biometricCommand = new Command('biometric')
@@ -79,7 +99,7 @@ export const biometricSetupCommand = biometricCommand.command('setup')
             // Explicit consent: the user must acknowledge that no biometric
             // verification exists before the preference is recorded.
             let confirm = true;
-            if (!isNonInteractiveFlag()) {
+            if (!isNonInteractive(options)) {
                 const answers = await inquirer.prompt([
                     {
                         type: 'confirm',
@@ -156,10 +176,17 @@ export const biometricSignCommand = biometricCommand.command('sign')
                 throw new Error('Biometric auth not configured. Run "galaxy wallet biometric setup --experimental" first.');
             }
 
-            // 2. Select wallet through walletStorage (reports unreadable files).
+            // 2. Validate network early so we never sign with an unexpected passphrase.
+            const network = resolveNetwork(options.network ?? 'testnet');
+
+            // 3. Resolve wallet name.
             spinner.stop();
             let walletName: string | undefined = options.wallet;
             if (!walletName) {
+                // In non-interactive mode, --wallet is required.
+                if (isNonInteractive(options)) {
+                    throw new Error('--wallet is required in non-interactive / --json mode');
+                }
                 const accounts = await walletStorage.listWallets();
                 if (accounts.length === 0) {
                     throw new Error('No wallets found.');
@@ -179,11 +206,12 @@ export const biometricSignCommand = biometricCommand.command('sign')
                 throw new Error(`Wallet '${walletName}' not found`);
             }
 
-            // 3. Resolve decryption password for encrypted wallets.
+            // 4. Resolve decryption password for encrypted wallets.
             let password: string | undefined = options.password || process.env.GALAXY_WALLET_PASSWORD;
             if (await walletStorage.isWalletEncrypted(walletName) && !password) {
-                if (options.json) {
-                    throw new Error('--password (or GALAXY_WALLET_PASSWORD) is required for encrypted wallets in --json mode');
+                // In non-interactive mode, password must be supplied explicitly.
+                if (isNonInteractive(options)) {
+                    throw new Error('--password (or GALAXY_WALLET_PASSWORD) is required for encrypted wallets in non-interactive / --json mode');
                 }
                 const answers = await inquirer.prompt([
                     {
@@ -198,13 +226,16 @@ export const biometricSignCommand = biometricCommand.command('sign')
 
             spinner.start('Unlocking wallet...');
 
-            // 4. Load and decrypt through walletStorage.
+            // 5. Load and decrypt through walletStorage.
             let wallet;
             try {
                 wallet = await walletStorage.loadWalletDecrypted(walletName, password);
             } catch (e: any) {
+                // Throw a sanitized message: include the wallet name and a safe
+                // summary but never forward the raw decryption error, which may
+                // contain key material from a malformed file.
                 throw new Error(
-                    `Failed to decrypt wallet '${walletName}': ${e instanceof Error ? e.message : String(e)} — check the wallet password`
+                    `Failed to decrypt wallet '${walletName}': check the wallet password`
                 );
             }
             if (!wallet) {
@@ -213,10 +244,10 @@ export const biometricSignCommand = biometricCommand.command('sign')
 
             printNoBiometricWarning();
 
-            // 5. Sign the transaction.
+            // 6. Sign the transaction.
             spinner.text = 'Signing transaction...';
             const kp = Keypair.fromSecret(wallet.secretKey);
-            const networkPassphrase = options.network === 'mainnet' ? Networks.PUBLIC : Networks.TESTNET;
+            const networkPassphrase = network === 'mainnet' ? Networks.PUBLIC : Networks.TESTNET;
             const tx = TransactionBuilder.fromXDR(xdr, networkPassphrase);
             tx.sign(kp);
             const signedXdr = tx.toXDR();
@@ -227,7 +258,7 @@ export const biometricSignCommand = biometricCommand.command('sign')
                 console.log(JSON.stringify({
                     success: true,
                     wallet: walletName,
-                    network: options.network,
+                    network,               // always the validated/normalized value
                     biometricCheck: false,
                     signedXdr
                 }));
@@ -246,3 +277,27 @@ export const biometricSignCommand = biometricCommand.command('sign')
             process.exit(1);
         }
     });
+
+/**
+ * Reset sign-command options between invocations in long-lived programs
+ * (e.g. the interactive REPL) so that a previous `--experimental` flag
+ * cannot silently carry forward to the next call.
+ *
+ * Call this before each `biometricSignCommand.parseAsync(...)` invocation
+ * when reusing the same Command instance across multiple parses.
+ */
+export function clearSignOptions(): void {
+    biometricSignCommand.setOptionValueWithSource('experimental', undefined, 'default' as any);
+    biometricSignCommand.setOptionValueWithSource('password', undefined, 'default' as any);
+    biometricSignCommand.setOptionValueWithSource('wallet', undefined, 'default' as any);
+    biometricSignCommand.setOptionValueWithSource('json', undefined, 'default' as any);
+    biometricSignCommand.setOptionValueWithSource('network', 'testnet', 'default' as any);
+}
+
+/**
+ * Reset setup-command options between invocations in long-lived programs.
+ */
+export function clearSetupOptions(): void {
+    biometricSetupCommand.setOptionValueWithSource('experimental', undefined, 'default' as any);
+    biometricSetupCommand.setOptionValueWithSource('json', undefined, 'default' as any);
+}

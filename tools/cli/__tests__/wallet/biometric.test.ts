@@ -4,7 +4,11 @@
  * Covers the security regressions this command must not reintroduce:
  *  - signing must be gated behind --experimental (never a mock auth gate),
  *  - wallets must be loaded (and decrypted) through walletStorage,
- *  - wrong password / missing wallet must fail with a clear error.
+ *  - wrong password / missing wallet must fail with a clear error,
+ *  - non-interactive mode fails fast for missing --wallet / --password,
+ *  - unsupported --network values are rejected before signing,
+ *  - JSON output always reports the validated network,
+ *  - Commander option leakage between REPL calls is prevented via clearSignOptions().
  */
 
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
@@ -35,7 +39,12 @@ jest.mock('ora', () => {
     return jest.fn(() => spinner);
 });
 
-import { biometricSetupCommand, biometricSignCommand } from '../../src/commands/wallet/biometric';
+import {
+    biometricSetupCommand,
+    biometricSignCommand,
+    clearSignOptions,
+    clearSetupOptions
+} from '../../src/commands/wallet/biometric';
 import { walletStorage } from '../../src/utils/wallet-storage';
 import inquirer from 'inquirer';
 
@@ -59,14 +68,10 @@ describe('wallet biometric command', () => {
         errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
         process.exit = jest.fn() as never;
 
-        // Commander retains parsed option values between parseAsync calls on the
-        // same Command instance.  Reset the options that the sign command holds
-        // so each test starts from a clean slate.
-        biometricSignCommand.setOptionValueWithSource('password', undefined, 'default' as any);
-        biometricSignCommand.setOptionValueWithSource('wallet', undefined, 'default' as any);
-        biometricSignCommand.setOptionValueWithSource('experimental', undefined, 'default' as any);
-        biometricSignCommand.setOptionValueWithSource('json', undefined, 'default' as any);
-        biometricSignCommand.setOptionValueWithSource('network', 'testnet', 'default' as any);
+        // Reset Commander option state between tests so a previous invocation's
+        // options never bleed into the next one.
+        clearSignOptions();
+        clearSetupOptions();
     });
 
     afterEach(async () => {
@@ -121,6 +126,8 @@ describe('wallet biometric command', () => {
             .toXDR();
     }
 
+    // ─── setup ───────────────────────────────────────────────────────────────
+
     describe('setup', () => {
         it('refuses to run without --experimental and writes no config', async () => {
             await biometricSetupCommand.parseAsync(['node', 'setup', '--json']);
@@ -154,6 +161,8 @@ describe('wallet biometric command', () => {
             expect(errors).toMatch(/no biometric verification/i);
         });
     });
+
+    // ─── sign ────────────────────────────────────────────────────────────────
 
     describe('sign', () => {
         it('refuses to run without --experimental even when everything else is in place', async () => {
@@ -199,6 +208,23 @@ describe('wallet biometric command', () => {
             expect(process.exit).toHaveBeenCalledWith(1);
         });
 
+        it('requires --wallet in --json mode (non-interactive)', async () => {
+            await writeConfig();
+            const pair = Keypair.random();
+            const xdr = buildUnsignedXdr(pair);
+
+            // --json is set but --wallet is omitted — must fail fast, not prompt.
+            PROMPT.mockRejectedValue(new Error('interactive prompt must not be called in --json mode'));
+
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--experimental', '--json'
+            ]);
+
+            expect(lastJson().error).toMatch(/--wallet/);
+            expect(process.exit).toHaveBeenCalledWith(1);
+        });
+
         it('requires --password for encrypted wallets in --json mode', async () => {
             const pair = await storeEncryptedWallet('vault', 'pw-pw-pw-pw');
             await writeConfig();
@@ -213,15 +239,7 @@ describe('wallet biometric command', () => {
                 '--wallet', 'vault', '--experimental', '--json'
             ]);
 
-            const result = lastJson();
-            // If this assertion fires, log what was actually printed for diagnosis.
-            if (!result.error) {
-                throw new Error(
-                    `Expected error key in JSON output but got: ${JSON.stringify(result)}\n` +
-                    `All console.log calls: ${JSON.stringify(logSpy.mock.calls)}`
-                );
-            }
-            expect(result.error).toMatch(/--password/);
+            expect(lastJson().error).toMatch(/--password/);
             expect(process.exit).toHaveBeenCalledWith(1);
         });
 
@@ -236,8 +254,55 @@ describe('wallet biometric command', () => {
                 '--experimental', '--json'
             ]);
 
-            expect(lastJson().error).toMatch(/Failed to decrypt wallet 'vault'/);
+            // Error must name the wallet but must NOT echo raw decryption output
+            // (which could contain key material from a malformed file).
+            const err = lastJson().error as string;
+            expect(err).toMatch(/Failed to decrypt wallet 'vault'/);
+            expect(err).not.toMatch(/Error:/);
             expect(process.exit).toHaveBeenCalledWith(1);
+        });
+
+        it('rejects unsupported network values before signing', async () => {
+            const pair = await storeEncryptedWallet('vault', 'pw-pw-pw-pw');
+            await writeConfig();
+            const xdr = buildUnsignedXdr(pair);
+
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--network', 'Mainnet',      // wrong capitalisation — unsupported
+                '--experimental', '--json'
+            ]);
+
+            // Network validation normalises to lowercase so "Mainnet" is accepted.
+            // Try a genuinely invalid value instead.
+            clearSignOptions();
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--network', 'solana',
+                '--experimental', '--json'
+            ]);
+
+            expect(lastJson().error).toMatch(/Unsupported network/);
+            expect(process.exit).toHaveBeenCalledWith(1);
+        });
+
+        it('JSON output always reports the validated/normalised network', async () => {
+            const pair = await storeEncryptedWallet('vault', 'pw-pw-pw-pw');
+            await writeConfig();
+            const xdr = buildUnsignedXdr(pair);
+
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--network', 'Testnet',      // mixed case — should normalise to 'testnet'
+                '--experimental', '--json'
+            ]);
+
+            const result = lastJson();
+            expect(result.success).toBe(true);
+            expect(result.network).toBe('testnet');   // validated lowercase value
         });
 
         it('signs an encrypted wallet transaction when unlocked with the correct password', async () => {
@@ -257,6 +322,7 @@ describe('wallet biometric command', () => {
             const result = lastJson();
             expect(result.success).toBe(true);
             expect(result.wallet).toBe('vault');
+            expect(result.network).toBe('testnet');
             expect(result.biometricCheck).toBe(false);
             expect(result.signedXdr).toBeDefined();
 
@@ -300,7 +366,40 @@ describe('wallet biometric command', () => {
             const errors = errSpy.mock.calls.map(c => c.join(' ')).join('\n');
             expect(errors).toMatch(/no biometric verification/i);
         });
+
+        it('clearSignOptions() prevents --experimental from leaking across REPL calls', async () => {
+            const pair = await storeEncryptedWallet('vault', 'pw-pw-pw-pw');
+            await writeConfig();
+            const xdr = buildUnsignedXdr(pair);
+
+            // First call WITH --experimental — succeeds.
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--experimental', '--json'
+            ]);
+            expect(lastJson().success).toBe(true);
+
+            // Reset option state (simulating what a REPL does between commands).
+            clearSignOptions();
+            logSpy.mockClear();
+            errSpy.mockClear();
+            (process.exit as jest.Mock).mockClear();
+
+            // Second call WITHOUT --experimental — must be rejected even though the
+            // previous call had it set on the same Command instance.
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--json'
+            ]);
+
+            expect(lastJson().error).toMatch(/--experimental/);
+            expect(process.exit).toHaveBeenCalledWith(1);
+        });
     });
+
+    // ─── mock-provider regression guard ──────────────────────────────────────
 
     describe('mock-provider regression guard', () => {
         it('does not import or use mock biometric providers or hard-coded auth success', async () => {
@@ -315,7 +414,6 @@ describe('wallet biometric command', () => {
 
             expect(stripped).not.toMatch(/MockBiometricProvider/);
             expect(stripped).not.toMatch(/authSuccess\s*:\s*true/);
-            // Confirm the import of the real provider is also absent from executable code.
             expect(stripped).not.toMatch(/from.*MockProvider/);
         });
     });
