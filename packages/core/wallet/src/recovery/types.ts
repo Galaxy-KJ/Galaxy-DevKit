@@ -78,8 +78,16 @@ export interface GuardianApproval {
   recoveryRequestId: string;
   guardianPublicKey: string;
   approvedAt: Date;
-  signature: string; // Cryptographic signature
-  verified: boolean;
+  signature: string; // Base64 Ed25519 signature over the canonical approval payload
+  verified: boolean; // True only after the signature was verified cryptographically
+}
+
+/**
+ * Guardian signature over the recovery setOptions transaction
+ */
+export interface GuardianTransactionSignature {
+  guardianPublicKey: string;
+  signature: string; // Base64 Ed25519 signature over the transaction hash
 }
 
 /**

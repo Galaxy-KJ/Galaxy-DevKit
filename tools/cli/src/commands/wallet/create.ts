@@ -1,9 +1,11 @@
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import chalk from 'chalk';
 import ora from 'ora';
 import inquirer from 'inquirer';
 import { Keypair } from '@stellar/stellar-sdk';
 import { walletStorage } from '../../utils/wallet-storage.js';
+import { rethrowCommandExit } from '../../utils/command-runner.js';
+import { LEGACY_PASSWORD_OPTION_ERROR, readSecretsFromStdin } from '../../utils/secret-input.js';
 
 export const createWalletCommand = new Command('create')
     .description('Create a new wallet and display public key')
@@ -11,15 +13,36 @@ export const createWalletCommand = new Command('create')
     .option('--testnet', 'Use testnet (default)')
     .option('--mainnet', 'Use mainnet')
     .option('--no-encrypt', 'Store the secret key as plaintext (not recommended)')
-    .option('--password <password>', 'Encryption password (or set GALAXY_WALLET_PASSWORD)')
+    .option('--password-stdin', 'Read the encryption password from stdin')
+    // Kept hidden only so the old, unsafe form fails with a helpful message.
+    .addOption(new Option('--password <password>').hideHelp())
     .option('--json', 'Output as JSON')
     .action(async (options: any) => {
+        if (options.password !== undefined) {
+            if (options.json) {
+                console.error(JSON.stringify({ error: LEGACY_PASSWORD_OPTION_ERROR }));
+            } else {
+                console.error(chalk.red(LEGACY_PASSWORD_OPTION_ERROR));
+            }
+            process.exit(1);
+            return;
+        }
+
         const spinner = ora('Creating new wallet...').start();
 
         try {
             if (options.mainnet && options.testnet) {
                 throw new Error('Choose either --mainnet or --testnet, not both');
             }
+
+            const passwordFromStdin = !!options.passwordStdin && options.encrypt !== false;
+            // Reading stdin drains it, so any prompt after that could never be
+            // answered. Make sure nothing still needs a prompt before reading.
+            if (passwordFromStdin && !options.name) {
+                throw new Error('--password-stdin needs --name, because stdin cannot also answer the name prompt');
+            }
+
+            const fromStdin = await readSecretsFromStdin({ password: passwordFromStdin });
 
             // 1. Generate Keypair
             const pair = Keypair.random();
@@ -68,11 +91,11 @@ export const createWalletCommand = new Command('create')
             // 5. Optional encryption
             let encryptionPassword: string | undefined;
             if (options.encrypt) {
-                encryptionPassword = options.password || process.env.GALAXY_WALLET_PASSWORD;
+                encryptionPassword = fromStdin.password || process.env.GALAXY_WALLET_PASSWORD;
                 if (!encryptionPassword) {
                     if (options.json) {
                         console.error(JSON.stringify({
-                            error: '--password or GALAXY_WALLET_PASSWORD is required in --json mode'
+                            error: '--password-stdin or GALAXY_WALLET_PASSWORD is required in --json mode'
                         }));
                         process.exit(1);
                     }
@@ -130,6 +153,8 @@ export const createWalletCommand = new Command('create')
             }
 
         } catch (error) {
+            // Inside the menu or REPL, process.exit() throws; it already reported the failure.
+            rethrowCommandExit(error);
             if (options.json) {
                 console.log(JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }));
             } else {
@@ -139,5 +164,8 @@ export const createWalletCommand = new Command('create')
                 }
             }
             process.exit(1);
+        } finally {
+            // An intercepted exit returns to the session; never leave the spinner running.
+            spinner.stop();
         }
     });

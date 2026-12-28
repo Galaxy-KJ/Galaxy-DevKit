@@ -14,13 +14,10 @@ import {
   TransactionBuilder,
   Memo,
   Horizon,
-  rpc as SorobanRpc,
-  StrKey,
   xdr,
   Claimant as StellarClaimant,
 } from '@stellar/stellar-sdk';
 import { NetworkConfig } from '../../types/stellar-types.js';
-import { resolveNetwork } from '../../utils/network-utils.js';
 import {
   SponsorshipConfig,
   SponsoredEntry,
@@ -51,7 +48,6 @@ import {
  */
 export class SponsoredReservesManager {
   private server: Horizon.Server;
-  private rpcServer: SorobanRpc.Server;
   private networkConfig: NetworkConfig;
 
   /**
@@ -61,9 +57,6 @@ export class SponsoredReservesManager {
   constructor(networkConfig: NetworkConfig) {
     this.networkConfig = networkConfig;
     this.server = new Horizon.Server(networkConfig.horizonUrl);
-    this.rpcServer = new SorobanRpc.Server(
-      networkConfig.rpcUrl || resolveNetwork(networkConfig.network).rpcUrl
-    );
   }
 
   /** Collect every page returned by a Horizon call builder. */
@@ -71,7 +64,9 @@ export class SponsoredReservesManager {
     const records: T[] = [];
     let page = await callBuilder.call();
 
-    while (page) {
+    // Horizon builds a `next` link on every page, including empty ones, so
+    // stop on an empty page rather than waiting for `next` to disappear.
+    while (page && Array.isArray(page.records) && page.records.length > 0) {
       records.push(...page.records);
       if (typeof page.next !== 'function') {
         break;
@@ -115,7 +110,14 @@ export class SponsoredReservesManager {
       : result.slice(0, Math.max(0, options.limit));
   }
 
-  /** Resolve sponsorship metadata for the named data entries using Stellar RPC. */
+  /**
+   * Resolve sponsorship for the named data entries.
+   *
+   * Horizon's account record lists data entries without their sponsor, and
+   * Stellar RPC's getLedgerEntries only returns LedgerEntryData, which does
+   * not carry the sponsoring account. Horizon's single data endpoint
+   * (`/accounts/{id}/data/{key}`) does return it, so read each entry there.
+   */
   private async getSponsoredDataEntries(
     accountPublicKey: string,
     dataAttributes: Record<string, string>
@@ -125,53 +127,38 @@ export class SponsoredReservesManager {
       return [];
     }
 
-    if (typeof this.rpcServer.getLedgerEntries !== 'function') {
-      const error = new Error('RPC ledger entry lookup is not supported by this server');
-      error.name = 'NotSupportedError';
-      throw error;
-    }
+    const baseUrl = this.networkConfig.horizonUrl.replace(/\/+$/, '');
+    const entries: SponsoredEntry[] = [];
 
-    try {
-      const accountId = Keypair.fromPublicKey(accountPublicKey).xdrAccountId();
-      const ledgerKeys = names.map((dataName) =>
-        xdr.LedgerKey.data(
-          new xdr.LedgerKeyData({ accountId, dataName })
-        )
-      );
-      const response = await this.rpcServer.getLedgerEntries(...ledgerKeys);
-      if (!response.entries || response.entries.length !== names.length) {
-        throw new Error('RPC did not return every requested data ledger entry');
+    for (const dataName of names) {
+      const url = `${baseUrl}/accounts/${encodeURIComponent(accountPublicKey)}` +
+        `/data/${encodeURIComponent(dataName)}`;
+      const response = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (response.status === 404) {
+        // The entry was removed between the account read and this lookup.
+        continue;
+      }
+      if (!response.ok) {
+        throw new Error(
+          `Horizon data lookup for '${dataName}' failed with HTTP ${response.status}`
+        );
       }
 
-      return (response.entries || []).flatMap((record: any) => {
-        const ledgerEntry = xdr.LedgerEntry.fromXDR(record.xdr, 'base64');
-        const extension = ledgerEntry.ext();
-        if (extension.switch().name !== 'ledgerEntryExtensionV1') {
-          return [];
-        }
+      const body = (await response.json()) as { value?: string; sponsor?: string };
+      if (!body.sponsor) {
+        continue;
+      }
 
-        const sponsor = extension.v1().sponsoringId();
-        if (!sponsor) {
-          return [];
-        }
-
-        const sponsorPublicKey = StrKey.encodeEd25519PublicKey(sponsor.ed25519());
-        const dataName = ledgerEntry.data().data().dataName();
-        return [{
-          entryType: 'data' as const,
-          sponsor: sponsorPublicKey,
-          sponsoredAccount: accountPublicKey,
-          entryId: `${accountPublicKey}:${dataName}`,
-          details: { name: dataName, value: dataAttributes[dataName] },
-        }];
+      entries.push({
+        entryType: 'data',
+        sponsor: body.sponsor,
+        sponsoredAccount: accountPublicKey,
+        entryId: `${accountPublicKey}:${dataName}`,
+        details: { name: dataName, value: body.value ?? dataAttributes[dataName] },
       });
-    } catch (error) {
-      const notSupported = new Error(
-        `Unable to resolve data-entry sponsorship: ${error instanceof Error ? error.message : String(error)}`
-      );
-      notSupported.name = 'NotSupportedError';
-      throw notSupported;
     }
+
+    return entries;
   }
 
   /**
@@ -571,7 +558,7 @@ export class SponsoredReservesManager {
 
     try {
       if (include('account') || include('trustline') || include('signer') || include('data')) {
-        const accountsQuery = this.server.accounts().forSponsor(sponsorPublicKey);
+        const accountsQuery = this.server.accounts().sponsor(sponsorPublicKey);
         const accounts = await this.collectPages<any>(accountsQuery);
 
         for (const account of accounts) {

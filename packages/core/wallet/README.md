@@ -529,18 +529,27 @@ const request = await recovery.initiateRecovery(
   newOwnerPublicKey
 );
 
-// 2. Guardians approve
+// 2. Guardians approve by signing the canonical payload
+const payload = recovery.getApprovalPayload(request.id);
+const approvalSignature = guardianKeypair
+  .sign(Buffer.from(payload, 'utf8'))
+  .toString('base64');
 await recovery.guardianApprove(
   request.id,
   guardianPublicKey,
-  guardianSecretKey
+  approvalSignature
 );
 
-// 3. Complete recovery (after time-lock expires)
-const result = await recovery.completeRecovery(
-  request.id,
-  currentOwnerSecretKey
-);
+// 3. Prepare the setOptions transaction guardians sign
+const { hash } = await recovery.prepareRecoveryTransaction(request.id);
+const txSignature = guardianKeypair
+  .sign(Buffer.from(hash, 'hex'))
+  .toString('base64');
+
+// 4. Complete recovery with guardian signatures only
+const result = await recovery.completeRecovery(request.id, [
+  { guardianPublicKey, signature: txSignature },
+]);
 ```
 
 ### Recovery Testing
