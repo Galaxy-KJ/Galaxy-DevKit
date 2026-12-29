@@ -9,8 +9,15 @@
 import inquirer from 'inquirer';
 import chalk from 'chalk';
 import ora from 'ora';
+import { StrKey } from '@stellar/stellar-sdk';
 import type { Workflow, WorkflowStep } from '../../types/interactive-types.js';
 import { getSessionManager } from './session.js';
+import { walletStorage } from '../../utils/wallet-storage.js';
+import {
+  saveNewWallet,
+  validateWalletName,
+  validateWalletPassword,
+} from '../../utils/wallet-creation.js';
 
 /**
  * Execute a workflow step
@@ -28,6 +35,9 @@ async function executeStep(
     name: step.id,
     message: step.title,
   };
+  const validate = step.validate
+    ? (value: string) => step.validate!(value, answers)
+    : undefined;
 
   // Using 'any' to accommodate different question types (input, password, list, checkbox, confirm)
   // Each type has different required properties that don't fit the base Question interface
@@ -39,7 +49,7 @@ async function executeStep(
         ...questionBase,
         type: 'input',
         default: step.default as string,
-        validate: step.validate,
+        validate,
       };
       break;
 
@@ -48,7 +58,7 @@ async function executeStep(
         ...questionBase,
         type: 'password',
         mask: '*',
-        validate: step.validate,
+        validate,
       };
       break;
 
@@ -207,8 +217,15 @@ export const createProjectWorkflow: Workflow = {
   },
 };
 
+/** GALAXY_WALLET_PASSWORD supplies the encryption password, as in `galaxy wallet create` */
+const hasEnvPassword = () => Boolean(process.env.GALAXY_WALLET_PASSWORD);
+
 /**
  * Setup Wallet workflow
+ *
+ * Creates or imports a real wallet with the same storage as
+ * `galaxy wallet create` / `galaxy wallet import`, and only makes it the
+ * session's active wallet once it has been saved.
  */
 export const setupWalletWorkflow: Workflow = {
   id: 'setup-wallet',
@@ -221,7 +238,7 @@ export const setupWalletWorkflow: Workflow = {
       type: 'select',
       choices: [
         { name: 'Create New Wallet', value: 'create', description: 'Generate a new wallet', default: true },
-        { name: 'Import Existing', value: 'import', description: 'Import from secret key or mnemonic' },
+        { name: 'Import Existing', value: 'import', description: 'Import from a secret key' },
         { name: 'Connect Ledger', value: 'ledger', description: 'Use hardware wallet' },
       ],
     },
@@ -229,15 +246,20 @@ export const setupWalletWorkflow: Workflow = {
       id: 'walletName',
       title: 'Enter a name for this wallet:',
       type: 'input',
-      validate: (input: string) => {
-        if (!input.trim()) return 'Wallet name is required';
-        return true;
+      when: (answers) => answers.action !== 'ledger',
+      validate: async (input: string) => {
+        const valid = validateWalletName(input);
+        if (valid !== true) return valid;
+        return (await walletStorage.walletExists(input))
+          ? `Wallet '${input}' already exists`
+          : true;
       },
     },
     {
       id: 'network',
       title: 'Which network?',
       type: 'select',
+      when: (answers) => answers.action !== 'ledger',
       choices: [
         { name: 'Testnet', value: 'testnet', default: true },
         { name: 'Mainnet', value: 'mainnet' },
@@ -245,70 +267,80 @@ export const setupWalletWorkflow: Workflow = {
     },
     {
       id: 'secretKey',
-      title: 'Enter your secret key or mnemonic:',
+      title: 'Enter the secret key to import (S...):',
       type: 'password',
       when: (answers) => answers.action === 'import',
-      validate: (input: string) => {
-        if (!input.trim()) return 'Secret key is required';
-        return true;
-      },
+      validate: (input: string) =>
+        StrKey.isValidEd25519SecretSeed(input.trim())
+          ? true
+          : 'Enter a valid Stellar secret key (starts with S)',
     },
     {
-      id: 'enableBackup',
-      title: 'Create a backup of this wallet?',
+      id: 'encrypt',
+      title: 'Encrypt the secret key with a password? (recommended)',
       type: 'confirm',
       default: true,
       when: (answers) => answers.action !== 'ledger',
     },
     {
-      id: 'backupFormat',
-      title: 'Choose backup format:',
-      type: 'select',
-      when: (answers) => answers.enableBackup === true,
-      choices: [
-        { name: 'Encrypted JSON', value: 'json', description: 'Secure encrypted file', default: true },
-        { name: 'QR Code', value: 'qr', description: 'Scannable QR code image' },
-        { name: 'Paper Wallet', value: 'paper', description: 'Printable format' },
-        { name: 'Shamir Secret Sharing', value: 'shamir', description: 'Split across multiple parties' },
-      ],
+      id: 'password',
+      title: 'Enter a password to encrypt the wallet:',
+      type: 'password',
+      when: (answers) => answers.encrypt === true && !hasEnvPassword(),
+      validate: (input: string) => validateWalletPassword(input),
+    },
+    {
+      id: 'confirmPassword',
+      title: 'Confirm password:',
+      type: 'password',
+      when: (answers) => answers.encrypt === true && !hasEnvPassword(),
+      validate: (input: string, answers) =>
+        input === answers.password ? true : 'Passwords do not match',
     },
     {
       id: 'setAsActive',
       title: 'Set as active wallet for this session?',
       type: 'confirm',
       default: true,
+      when: (answers) => answers.action !== 'ledger',
     },
   ],
   execute: async (answers) => {
-    const { action, walletName, network, enableBackup, backupFormat, setAsActive } = answers;
+    const { action, walletName, network, secretKey, encrypt, password, setAsActive } = answers;
 
-    console.log(chalk.blue('\nWallet Configuration:'));
-    console.log(chalk.gray(`  Action: ${action}`));
-    console.log(chalk.gray(`  Name: ${walletName}`));
-    console.log(chalk.gray(`  Network: ${network}`));
-    if (enableBackup) {
-      console.log(chalk.gray(`  Backup: ${backupFormat}`));
+    if (action === 'ledger') {
+      // Ledger keys never leave the device, so there is no wallet file to save.
+      console.log(chalk.blue('\nLedger wallets are used directly from the device.'));
+      console.log(chalk.gray('Connect and unlock it, open the Stellar app, then run: galaxy wallet ledger connect'));
+      return;
     }
 
-    // Simulate wallet creation
-    const publicKey = 'G' + 'A'.repeat(55); // Placeholder
+    const wallet = await saveNewWallet({
+      name: walletName,
+      network,
+      password: encrypt ? (password ?? process.env.GALAXY_WALLET_PASSWORD) : undefined,
+      secretKey: action === 'import' ? secretKey : undefined,
+    });
 
+    // The wallet exists on disk now, so it is safe to make it active.
     if (setAsActive) {
       const session = getSessionManager();
-      await session.setActiveWallet(publicKey, walletName);
-      await session.setNetwork(network);
+      await session.setActiveWallet(wallet.publicKey, wallet.name);
+      await session.setNetwork(wallet.network);
     }
 
-    console.log(chalk.green(`\nWallet "${walletName}" ready!`));
-    console.log(chalk.gray(`Public Key: ${publicKey.slice(0, 8)}...${publicKey.slice(-8)}`));
-
-    if (action === 'create') {
-      console.log(chalk.gray(`Run: galaxy wallet create --name ${walletName} --network ${network}`));
-    } else if (action === 'import') {
-      console.log(chalk.gray(`Run: galaxy wallet import --name ${walletName}`));
-    } else {
-      console.log(chalk.gray(`Run: galaxy wallet ledger connect`));
+    console.log(chalk.blue(`\nWallet "${wallet.name}" ${action === 'import' ? 'imported' : 'created'}:`));
+    console.log(chalk.gray(`  Public Key: ${wallet.publicKey}`));
+    console.log(chalk.gray(`  Network: ${wallet.network}`));
+    console.log(chalk.gray(`  Encrypted: ${wallet.encrypted ? 'yes' : 'no'}`));
+    console.log(chalk.gray(`  Saved to: ${wallet.path}`));
+    if (setAsActive) {
+      console.log(chalk.gray('  Active wallet for this session: yes'));
     }
+    if (!wallet.encrypted) {
+      console.log(chalk.yellow('\n⚠️  The secret key is stored as plaintext.'));
+    }
+    console.log(chalk.gray('Back up your wallets with: galaxy wallet backup create'));
   },
 };
 
@@ -368,15 +400,9 @@ export const deployContractWorkflow: Workflow = {
         }
       },
     },
-    {
-      id: 'estimateGas',
-      title: 'Estimate gas costs before deploying?',
-      type: 'confirm',
-      default: true,
-    },
   ],
   execute: async (answers) => {
-    const { contractPath, network, confirmMainnet, initArgs, initArgsJson, estimateGas } = answers;
+    const { contractPath, network, confirmMainnet, initArgs, initArgsJson } = answers;
 
     // Abort if mainnet not confirmed
     if (network === 'mainnet' && !confirmMainnet) {
@@ -391,14 +417,9 @@ export const deployContractWorkflow: Workflow = {
       console.log(chalk.gray(`  Init Args: ${initArgsJson}`));
     }
 
-    if (estimateGas) {
-      console.log(chalk.gray('\nEstimating gas costs...'));
-      // Simulated gas estimate
-      console.log(chalk.gray(`  Estimated: ~1000 stroops`));
-    }
-
     console.log(chalk.green(`\nContract deployment configured!`));
     console.log(chalk.gray(`Build from contracts/<name>/Cargo.toml: galaxy deploy contract <name> --network ${network}`));
+    console.log(chalk.gray('The deploy command simulates each transaction through RPC to set its resource fee before signing.'));
   },
 };
 

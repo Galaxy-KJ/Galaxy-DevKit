@@ -151,8 +151,11 @@ export interface WorkflowStep {
   type: 'input' | 'select' | 'multiselect' | 'confirm' | 'password';
   /** Available choices (for select/multiselect) */
   choices?: WorkflowChoice[];
-  /** Validation function */
-  validate?: (value: string) => boolean | string;
+  /** Validation function; receives the answers to earlier steps as well */
+  validate?: (
+    value: string,
+    answers: Record<string, any>
+  ) => boolean | string | Promise<boolean | string>;
   /** Default value */
   default?: string | boolean;
   /** Whether step is optional */
