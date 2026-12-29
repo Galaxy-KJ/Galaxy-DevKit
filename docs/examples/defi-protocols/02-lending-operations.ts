@@ -10,7 +10,7 @@ import {
   IDefiProtocol,
   Asset,
   AssetType
-} from '@galaxy/core-defi-protocols';
+} from '@galaxy-kj/core-defi-protocols';
 
 // Test wallet credentials (DO NOT use in production!)
 const TEST_WALLET_ADDRESS = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';

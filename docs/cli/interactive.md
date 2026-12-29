@@ -232,7 +232,9 @@ Persisted state includes:
 
 ## API Reference
 
-The interactive module exports utilities for programmatic use:
+The interactive module exports utilities for programmatic use. `@galaxy-kj/cli`
+has no library entry point (its main file starts the CLI), so import the module
+from the package's build output:
 
 ```typescript
 import {
@@ -243,7 +245,7 @@ import {
   HistoryManager,
   AutocompleteManager,
   WorkflowManager,
-} from '@galaxy/cli/commands/interactive';
+} from '@galaxy-kj/cli/dist/tools/cli/src/commands/interactive/index.js';
 
 // Create and start REPL
 const repl = await startRepl(async (command) => {

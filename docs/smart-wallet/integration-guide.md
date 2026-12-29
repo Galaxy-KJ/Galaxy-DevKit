@@ -24,10 +24,10 @@ For the sequence-level view, see [Smart Wallet Flow](../architecture/smart-walle
 
 ```ts
 import { Networks } from '@stellar/stellar-sdk';
-import { WebAuthNProvider } from '@galaxy/core-wallet/auth/providers/WebAuthNProvider';
-import { BrowserCredentialBackend } from '@galaxy/core-wallet/credential-backends/browser.backend';
-import { SmartWalletService } from '@galaxy/core-wallet/smart-wallet.service';
-import { SessionKeyManager } from '@galaxy/core-wallet/auth/session/SessionKeyManager';
+import { WebAuthNProvider } from '@galaxy-kj/core-wallet-auth/providers/WebAuthNProvider';
+import { BrowserCredentialBackend } from '@galaxy-kj/core-wallet/credential-backends/browser.backend';
+import { SmartWalletService } from '@galaxy-kj/core-wallet';
+import { SessionKeyManager } from '@galaxy-kj/core-wallet-auth';
 
 const provider = new WebAuthNProvider({ rpId: 'app.example.com' });
 const credentialBackend = new BrowserCredentialBackend();
@@ -132,7 +132,7 @@ console.log(result.transactionHash);
 For Node.js, tests, or environments without `navigator.credentials`, inject a custom backend:
 
 ```ts
-import type { CredentialBackend } from '@galaxy/core-wallet/types/smart-wallet.types';
+import type { CredentialBackend } from '@galaxy-kj/core-wallet';
 
 const testCredentialBackend: CredentialBackend = {
   async get() {

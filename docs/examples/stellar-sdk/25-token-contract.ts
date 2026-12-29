@@ -10,7 +10,7 @@ import {
   TokenContractWrapper,
   ContractEventMonitor,
   ScValConverter,
-} from '@galaxy/core-stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 import { Keypair } from '@stellar/stellar-sdk';
 
 async function tokenContractExample() {
@@ -253,28 +253,30 @@ async function tokenContractExample() {
 
     let eventCount = 0;
     const subscriptionId = await eventMonitor.subscribeToEvents({
+      id: 'token-events',
       contractId: tokenContractId,
       eventTypes: ['transfer', 'approval', 'mint', 'burn'],
       onEvent: event => {
         eventCount++;
         console.log(`🔔 Token Event #${eventCount}:`);
+        const topics = event.decodedTopics ?? [];
 
         // Try to decode specific token events
         const transfer =
-          event.decodedTopics[0] === 'transfer'
+          topics[0] === 'transfer'
             ? {
-                from: event.decodedTopics[1],
-                to: event.decodedTopics[2],
-                amount: event.decodedTopics[3],
+                from: topics[1],
+                to: topics[2],
+                amount: topics[3],
               }
             : null;
 
         const approval =
-          event.decodedTopics[0] === 'approval'
+          topics[0] === 'approval'
             ? {
-                owner: event.decodedTopics[1],
-                spender: event.decodedTopics[2],
-                amount: event.decodedTopics[3],
+                owner: topics[1],
+                spender: topics[2],
+                amount: topics[3],
               }
             : null;
 
@@ -287,7 +289,7 @@ async function tokenContractExample() {
             `   📝 Approval: ${approval.amount} tokens for ${approval.spender} by ${approval.owner}`
           );
         } else {
-          console.log(`   📝 Event: ${event.decodedTopics[0]}`);
+          console.log(`   📝 Event: ${topics[0]}`);
         }
 
         console.log(`   📅 Time: ${new Date(event.timestamp).toISOString()}`);

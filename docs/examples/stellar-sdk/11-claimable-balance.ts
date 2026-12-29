@@ -12,7 +12,7 @@ import {
   NetworkConfig,
   Asset,
   unconditional,
-} from '@galaxy/core-stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 
 // Network configuration
 const networkConfig: NetworkConfig = {

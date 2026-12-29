@@ -13,12 +13,13 @@ Complete guides for using Galaxy DevKit to build Stellar applications.
 
 ### For API Users
 ```bash
-npm install @galaxy/sdk-typescript
+# The REST SDK is built from this repository (not published to npm yet)
+npm run build --workspace @galaxy-kj/sdk-typescript
 ```
 
 ### For CLI Users
 ```bash
-npm install -g @galaxy/cli
+npm install -g @galaxy-kj/cli
 galaxy create my-app
 ```
 

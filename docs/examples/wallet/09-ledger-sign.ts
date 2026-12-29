@@ -190,7 +190,7 @@ async function createStellarTransaction(
   // In a real implementation, you would:
 
   /*
-  import { StellarService } from '@galaxy/core-stellar-sdk';
+  import { StellarService } from '@galaxy-kj/core-stellar-sdk';
 
   const stellarService = new StellarService(networkConfig);
 

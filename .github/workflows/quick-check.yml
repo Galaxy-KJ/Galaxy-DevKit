@@ -53,6 +53,9 @@ jobs:
           find . -name "package.json" -not -path "*/node_modules/*" -exec node -e "JSON.parse(require('fs').readFileSync('{}'))" \;
           echo "✅ All package.json files are valid"
 
+      - name: Check docs use @galaxy-kj package names
+        run: npm run docs:check-names
+
       - name: Check dependency version drift
         run: |
           # Fails if typescript/jest/ts-jest/@types/*/eslint/@stellar/stellar-sdk

@@ -51,7 +51,7 @@ import {
 
     // Types
     Asset
-} from '@galaxy/core-defi-protocols';
+} from '@galaxy-kj/core-defi-protocols';
 
 // ============================================
 // Example 1: Creating Operations

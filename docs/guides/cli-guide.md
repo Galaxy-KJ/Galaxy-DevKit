@@ -47,7 +47,7 @@ galaxy help
 
 ### Option 3: Global Installation (Published Package)
 ```bash
-npm install -g @galaxy/cli
+npm install -g @galaxy-kj/cli
 ```
 
 ### Verify Installation

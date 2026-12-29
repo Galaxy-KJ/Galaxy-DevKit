@@ -8,8 +8,8 @@
  * - Adding emergency contacts
  */
 
-import { SocialRecovery } from '@galaxy/core-wallet/recovery';
-import { Server, Keypair, Networks } from '@stellar/stellar-sdk';
+import { SocialRecovery } from '@galaxy-kj/core-wallet/recovery';
+import { Horizon, Keypair, Networks } from '@stellar/stellar-sdk';
 
 const NETWORK_PASSPHRASE = Networks.TESTNET;
 const HORIZON_URL = 'https://horizon-testnet.stellar.org';
@@ -18,7 +18,7 @@ async function setupSocialRecovery() {
   console.log('\n🔐 Setting up Social Recovery System...\n');
 
   // Initialize Stellar server
-  const server = new Server(HORIZON_URL);
+  const server = new Horizon.Server(HORIZON_URL);
   const encryptionKey = 'your-secure-encryption-key-32-chars-long!!'; // In production, use secure key management
 
   // Generate guardian keypairs (in production, these would be real guardian wallets)
@@ -88,7 +88,7 @@ async function setupSocialRecovery() {
   console.log('🔍 Verifying guardians...');
   for (const guardian of recovery.getGuardians()) {
     if (!guardian.verified) {
-      await recovery.verifyGuardian(guardian.publicKey());
+      await recovery.verifyGuardian(guardian.publicKey);
       console.log(`✅ Verified: ${guardian.name || guardian.publicKey.substring(0, 8)}`);
     }
   }

@@ -23,29 +23,15 @@ These examples focus on browser playground flows for borrow/repay and risk-limit
 ### Example 1: Simple Payment App
 
 **Using APIs:**
-```typescript
-import { GalaxySDK } from '@galaxy/sdk-typescript';
-
-const galaxy = new GalaxySDK({
-  apiKey: 'your-api-key',
-  network: 'testnet'
-});
-
-// Create wallet
-const wallet = await galaxy.wallets.create({
-  userId: 'user123'
-});
-
-// Send payment
-const payment = await galaxy.payments.send({
-  from: wallet.publicKey,
-  to: 'destination-address',
-  amount: '10',
-  asset: 'XLM'
-});
-
-console.log('Payment sent:', payment.hash);
+```bash
+# The REST SDK does not create wallets or send payments yet; use the CLI
+galaxy wallet create --name alice
+galaxy wallet send alice <destination-address> 10 XLM
 ```
+
+For DeFi quotes and unsigned Blend or Soroswap transactions from code, use
+`GalaxyClient` from `@galaxy-kj/sdk-typescript` (see the
+[SDK README](../../packages/sdk/typescript/README.md)).
 
 **Using CLI:**
 ```bash
@@ -683,12 +669,12 @@ const trade = await galaxy.nfts.trade({
 
 **API-First (For Developers):**
 ```bash
-npm install @galaxy/sdk-typescript
+npm run build --workspace @galaxy-kj/sdk-typescript
 ```
 
 **CLI-First (For Full-Stack):**
 ```bash
-npm install -g @galaxy/cli
+npm install -g @galaxy-kj/cli
 galaxy create my-app
 ```
 

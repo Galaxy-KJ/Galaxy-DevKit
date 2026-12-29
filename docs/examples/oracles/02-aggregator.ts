@@ -13,7 +13,7 @@ import {
   PriceData,
   SourceInfo,
   MedianStrategy,
-} from '../../../packages/core/oracles/dist/index.js';
+} from '@galaxy-kj/core-oracles';
 
 /**
  * Mock CoinGecko source for demonstration
@@ -119,7 +119,7 @@ async function main() {
 
   console.log(
     'Added sources:',
-    aggregator.getSourceHealth().map(s => s.name)
+    Array.from((await aggregator.getSourceHealth()).keys())
   );
 
   // Set aggregation strategy
@@ -138,9 +138,9 @@ async function main() {
     console.log(`Timestamp: ${result.timestamp}`);
 
     if (result.sourcesUsed.length > 0) {
-      console.log('\nSource Details:');
+      console.log('\nSources Used:');
       result.sourcesUsed.forEach(source => {
-        console.log(`  ${source.source}: $${source.price.toFixed(4)}`);
+        console.log(`  ${source}`);
       });
     }
   } catch (error) {

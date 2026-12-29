@@ -10,7 +10,8 @@ import {
   ContractEventMonitor,
   EventDecoder,
   SorobanContractManager,
-} from '@galaxy/core-stellar-sdk';
+  type ScType,
+} from '@galaxy-kj/core-stellar-sdk';
 import { Keypair } from '@stellar/stellar-sdk';
 
 async function contractEventsExample() {
@@ -52,7 +53,7 @@ async function contractEventsExample() {
       const decoded = EventDecoder.decodeEvent(event);
       console.log(`📝 Event: ${decoded.eventName}`);
       console.log(`   Type: ${decoded.type}`);
-      console.log(`   Topics: ${decoded.decodedTopics.join(', ')}`);
+      console.log(`   Topics: ${(decoded.decodedTopics ?? []).join(', ')}`);
       console.log(`   Data: ${JSON.stringify(decoded.decodedData)}`);
       console.log(`   Timestamp: ${new Date(decoded.timestamp).toISOString()}`);
       console.log(`   Ledger: ${decoded.ledger}`);
@@ -66,13 +67,14 @@ async function contractEventsExample() {
 
     let eventCount = 0;
     const subscriptionId = await eventMonitor.subscribeToEvents({
+      id: 'transfer-approval-monitor',
       contractId,
       eventTypes: ['transfer', 'approval'],
       onEvent: event => {
         eventCount++;
         console.log(`🔔 New Event #${eventCount}:`);
         console.log(`   Type: ${event.type}`);
-        console.log(`   Topics: ${event.decodedTopics.join(', ')}`);
+        console.log(`   Topics: ${(event.decodedTopics ?? []).join(', ')}`);
         console.log(`   Timestamp: ${new Date(event.timestamp).toISOString()}`);
         console.log(`   Ledger: ${event.ledger}`);
         console.log(''); // Empty line for readability
@@ -119,30 +121,26 @@ async function contractEventsExample() {
 
     for (const op of operations) {
       try {
-        // Simulate first
-        const simulation = await manager.simulateInvocation({
+        // Simulate first; simulateInvocation throws if the simulation fails
+        console.log(`🔍 Simulating ${op.method}...`);
+        await manager.simulateInvocation({
           contractId,
           method: op.method,
           args: op.args,
           networkPassphrase,
         });
 
-        if (!simulation.error) {
-          console.log(`🔍 Simulating ${op.method}...`);
-          // In a real scenario, you would execute the transaction:
-          // const result = await manager.invokeContract({
-          //   contractId,
-          //   method: op.method,
-          //   args: op.args,
-          //   caller: keypair,
-          //   networkPassphrase
-          // });
-          console.log(`✅ ${op.method} would generate events`);
-        } else {
-          console.log(`❌ ${op.method} simulation failed: ${simulation.error}`);
-        }
+        // In a real scenario, you would execute the transaction:
+        // const result = await manager.invokeContract({
+        //   contractId,
+        //   method: op.method,
+        //   args: op.args,
+        //   caller: keypair,
+        //   networkPassphrase
+        // });
+        console.log(`✅ ${op.method} would generate events`);
       } catch (error) {
-        console.log(`❌ ${op.method} failed: ${error.message}`);
+        console.log(`❌ ${op.method} simulation failed: ${error.message}`);
       }
 
       // Wait a bit between operations
@@ -196,7 +194,7 @@ async function contractEventsExample() {
     console.log('------------------------------------');
 
     // Define event schema for custom decoding
-    const eventSchemas = [
+    const eventSchemas: Array<{ name: string; topicTypes: ScType[]; dataTypes: ScType[] }> = [
       {
         name: 'transfer',
         topicTypes: ['symbol', 'address', 'address', 'u64'],
@@ -267,10 +265,11 @@ async function contractEventsExample() {
     for (const contract of contracts) {
       try {
         const subId = await eventMonitor.subscribeToEvents({
+          id: `monitor-${contract.id}`,
           contractId: contract.id,
           onEvent: event => {
             console.log(
-              `🔔 ${contract.name} Event: ${event.eventName || event.decodedTopics[0]}`
+              `🔔 ${contract.name} Event: ${event.eventName || event.decodedTopics?.[0]}`
             );
           },
           onError: error => {

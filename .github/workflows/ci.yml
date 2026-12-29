@@ -50,6 +50,12 @@ jobs:
         run: npm run test:check-orphans
         continue-on-error: false
 
+      - name: Check docs use @galaxy-kj package names
+        run: npm run docs:check-names
+
+      - name: Type-check docs examples
+        run: npm run docs:check-examples
+
   # Job 2: Build verification
   build:
     name: Build Packages

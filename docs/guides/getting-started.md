@@ -150,7 +150,7 @@ galaxy-devkit/
 
 1. **Install Galaxy CLI globally:**
    ```bash
-   npm install -g @galaxy/cli
+   npm install -g @galaxy-kj/cli
    ```
 
 2. **Create a new project:**

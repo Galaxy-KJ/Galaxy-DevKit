@@ -11,7 +11,7 @@ import {
   IOracleSource,
   PriceData,
   SourceInfo,
-} from '../../../packages/core/oracles/dist/index.js';
+} from '@galaxy-kj/core-oracles';
 
 /**
  * Example CoinGecko oracle source implementation

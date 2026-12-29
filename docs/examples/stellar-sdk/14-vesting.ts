@@ -13,11 +13,12 @@ import {
   NetworkConfig,
   Asset,
   createVestingSchedule,
-} from '@galaxy/core-stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 import {
   TransactionBuilder,
   BASE_FEE,
   Horizon,
+  xdr,
 } from '@stellar/stellar-sdk';
 
 const networkConfig: NetworkConfig = {
@@ -76,7 +77,8 @@ async function main() {
   });
 
   vestingOperations.forEach((op) => {
-    txBuilder.addOperation(op);
+    // createVestingSchedule is typed as Operation[] but returns XDR operations
+    txBuilder.addOperation(op as unknown as xdr.Operation);
   });
 
   txBuilder.setTimeout(180);

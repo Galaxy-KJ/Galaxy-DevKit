@@ -10,7 +10,7 @@ import {
   SorobanContractManager,
   ScValConverter,
   ContractFactory,
-} from '@galaxy/core-stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 import { Keypair } from '@stellar/stellar-sdk';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -86,7 +86,8 @@ async function deployContractExample() {
       networkPassphrase: 'Test SDF Network ; September 2015',
     });
 
-    console.log(`🔍 Simulation Success: ${!simulationResult.error}`);
+    // simulateInvocation throws if the simulation fails
+    console.log('🔍 Simulation Success: true');
     console.log(
       `💰 Estimated CPU Instructions: ${simulationResult.cpuInstructions}`
     );
@@ -146,8 +147,9 @@ async function checkAccountBalance(publicKey: string): Promise<void> {
   const manager = new SorobanContractManager();
 
   try {
+    // Soroban RPC reports the account's sequence number, not balances; use Horizon for those
     const account = await manager.getServer().getAccount(publicKey);
-    console.log(`💰 Account Balance: ${account.balance} XLM`);
+    console.log(`💰 Account ${account.accountId()} exists (sequence ${account.sequenceNumber()})`);
   } catch (error) {
     console.log('❌ Account not found or not funded');
   }

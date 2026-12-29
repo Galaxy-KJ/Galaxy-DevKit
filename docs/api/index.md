@@ -47,13 +47,23 @@ documentation for supported integrations.
 
 ### TypeScript SDK
 ```typescript
-import { GalaxySDK } from '@galaxy/sdk-typescript';
+import { GalaxyClient } from '@galaxy-kj/sdk-typescript';
 
-const galaxy = new GalaxySDK({
+const galaxy = new GalaxyClient({
+  baseUrl: 'http://127.0.0.1:3000', // Galaxy REST server root
   apiKey: 'your-api-key',
-  network: 'testnet'
+  network: 'testnet',
+});
+
+// Best route for a swap across Soroswap, SDEX and Aquarius
+const quote = await galaxy.defi.aggregator.getQuote({
+  assetIn: 'XLM',
+  assetOut: 'USDC:<issuer-address>',
+  amountIn: '10',
 });
 ```
+
+Build it from this repository with `npm run build --workspace @galaxy-kj/sdk-typescript`. It also works from plain JavaScript (ESM or CommonJS).
 
 ### Python SDK
 ```python
@@ -63,16 +73,6 @@ galaxy = GalaxySDK(
     api_key='your-api-key',
     network='testnet'
 )
-```
-
-### JavaScript SDK
-```javascript
-import { GalaxySDK } from '@galaxy/sdk-javascript';
-
-const galaxy = new GalaxySDK({
-  apiKey: 'your-api-key',
-  network: 'testnet'
-});
 ```
 
 ## 🔗 Related Documentation

@@ -84,8 +84,8 @@ sequenceDiagram
 Import from the auth package:
 
 ```ts
-import { SessionKeyManager } from '@galaxy/core-wallet/auth/session/SessionKeyManager';
-import type { SessionKey, CreateSessionOptions } from '@galaxy/core-wallet/auth/session/SessionKeyManager';
+import { SessionKeyManager } from '@galaxy-kj/core-wallet-auth';
+import type { SessionKey, CreateSessionOptions } from '@galaxy-kj/core-wallet-auth';
 ```
 
 ### Constructor
@@ -421,10 +421,10 @@ Error: No active session credential ID. Call createSession() first.
 
 ```ts
 import { Networks } from '@stellar/stellar-sdk';
-import { WebAuthNProvider } from '@galaxy/core-wallet/auth/providers/WebAuthNProvider';
-import { BrowserCredentialBackend } from '@galaxy/core-wallet/credential-backends/browser.backend';
-import { SmartWalletService } from '@galaxy/core-wallet/smart-wallet.service';
-import { SessionKeyManager } from '@galaxy/core-wallet/auth/session/SessionKeyManager';
+import { WebAuthNProvider } from '@galaxy-kj/core-wallet-auth/providers/WebAuthNProvider';
+import { BrowserCredentialBackend } from '@galaxy-kj/core-wallet/credential-backends/browser.backend';
+import { SmartWalletService } from '@galaxy-kj/core-wallet';
+import { SessionKeyManager } from '@galaxy-kj/core-wallet-auth';
 
 // 1. Setup
 const provider = new WebAuthNProvider({ rpId: 'app.example.com' });

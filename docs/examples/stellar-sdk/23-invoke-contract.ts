@@ -10,7 +10,7 @@ import {
   SorobanContractManager,
   ScValConverter,
   FunctionSignatureBuilder,
-} from '@galaxy/core-stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 import { Keypair } from '@stellar/stellar-sdk';
 
 async function invokeContractExample() {
@@ -67,10 +67,7 @@ async function invokeContractExample() {
       networkPassphrase,
     });
 
-    if (simulationResult.error) {
-      throw new Error(`Simulation failed: ${simulationResult.error}`);
-    }
-
+    // simulateInvocation throws if the simulation fails.
     console.log('✅ Simulation successful');
     console.log(`💰 CPU Instructions: ${simulationResult.cpuInstructions}`);
     console.log(`🧠 Memory Usage: ${simulationResult.memoryBytes} bytes`);
@@ -113,9 +110,7 @@ async function invokeContractExample() {
       networkPassphrase,
     });
 
-    if (complexSimulation.error) {
-      throw new Error(`Complex simulation failed: ${complexSimulation.error}`);
-    }
+    console.log(`💵 Min Resource Fee: ${complexSimulation.minResourceFee} stroops`);
 
     const complexResult = await manager.invokeContract({
       contractId,
@@ -141,16 +136,16 @@ async function invokeContractExample() {
     for (const operation of arrayOperations) {
       console.log(`🔍 Simulating ${operation.method}...`);
 
-      const arraySim = await manager.simulateInvocation({
-        contractId,
-        method: operation.method,
-        args: operation.args,
-        networkPassphrase,
-      });
-
-      if (arraySim.error) {
+      try {
+        await manager.simulateInvocation({
+          contractId,
+          method: operation.method,
+          args: operation.args,
+          networkPassphrase,
+        });
+      } catch (error) {
         console.log(
-          `❌ ${operation.method} simulation failed: ${arraySim.error}`
+          `❌ ${operation.method} simulation failed: ${error.message}`
         );
         continue;
       }
@@ -172,26 +167,22 @@ async function invokeContractExample() {
     console.log('---------------------------');
 
     try {
-      // This should fail - trying to access non-existent key
-      const errorSim = await manager.simulateInvocation({
+      // This should fail - trying to access non-existent key.
+      // simulateInvocation throws, so the invocation below never runs.
+      await manager.simulateInvocation({
         contractId,
         method: 'get_non_existent_value',
         args: [],
         networkPassphrase,
       });
 
-      if (errorSim.error) {
-        console.log(`🔍 Expected simulation error: ${errorSim.error}`);
-      } else {
-        // Try to execute - should fail at runtime
-        await manager.invokeContract({
-          contractId,
-          method: 'get_non_existent_value',
-          args: [],
-          caller: caller,
-          networkPassphrase,
-        });
-      }
+      await manager.invokeContract({
+        contractId,
+        method: 'get_non_existent_value',
+        args: [],
+        caller: caller,
+        networkPassphrase,
+      });
     } catch (error) {
       console.log(`✅ Successfully caught expected error: ${error.message}`);
     }
@@ -207,7 +198,8 @@ async function invokeContractExample() {
     ];
 
     console.log('🔍 Simulating batch operations...');
-    const batchSimulations = await Promise.all(
+    // allSettled keeps going when one simulation throws
+    const batchSimulations = await Promise.allSettled(
       batchOperations.map(op =>
         manager.simulateInvocation({
           contractId,
@@ -219,16 +211,14 @@ async function invokeContractExample() {
     );
 
     console.log('📊 Batch Simulation Results:');
-    batchSimulations.forEach((sim, index) => {
+    batchSimulations.forEach((outcome, index) => {
       const op = batchOperations[index];
-      console.log(
-        `  ${op.name}: ${sim.error ? '❌ ' + sim.error : '✅ Success'}`
-      );
-      if (!sim.error) {
-        console.log(
-          `    CPU: ${sim.cpuInstructions}, Memory: ${sim.memoryBytes} bytes`
-        );
+      if (outcome.status === 'rejected') {
+        console.log(`  ${op.name}: ❌ ${outcome.reason.message}`);
+        return;
       }
+      console.log(`  ${op.name}: ✅ Success`);
+      console.log(`    Min Resource Fee: ${outcome.value.minResourceFee} stroops`);
     });
 
     console.log('\n🎉 Contract invocation examples completed!');
@@ -261,15 +251,15 @@ async function validateFunctionArguments(
   networkPassphrase: string
 ): Promise<boolean> {
   try {
-    const simulation = await manager.simulateInvocation({
+    // Throws when the arguments don't match the contract function
+    await manager.simulateInvocation({
       contractId,
       method: methodName,
       args,
       networkPassphrase,
     });
-
-    return !simulation.error;
-  } catch (error) {
+    return true;
+  } catch {
     return false;
   }
 }
@@ -286,17 +276,18 @@ async function estimateTransactionCosts(
   let totalFee = 0;
 
   for (const op of operations) {
-    const sim = await manager.simulateInvocation({
-      contractId,
-      method: op.method,
-      args: op.args,
-      networkPassphrase,
-    });
-
-    if (!sim.error) {
+    try {
+      const sim = await manager.simulateInvocation({
+        contractId,
+        method: op.method,
+        args: op.args,
+        networkPassphrase,
+      });
       totalCpu += sim.cpuInstructions;
       totalMemory += sim.memoryBytes;
       totalFee += parseInt(sim.minResourceFee || '0');
+    } catch {
+      // Skip operations that fail to simulate
     }
   }
 

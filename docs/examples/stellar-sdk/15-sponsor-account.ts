@@ -10,7 +10,7 @@ import {
   SponsoredAccountBuilder,
   SponsoredReservesManager,
   calculateEntryReserve,
-} from '@galaxy/core/stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 import { Keypair } from '@stellar/stellar-sdk';
 
 // Network configuration

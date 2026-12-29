@@ -34,13 +34,13 @@ The Galaxy CLI provides comprehensive wallet management capabilities for Stellar
 The wallet commands are included with the Galaxy CLI:
 
 ```bash
-npm install -g @galaxy/cli
+npm install -g @galaxy-kj/cli
 ```
 
 Or use in a project:
 
 ```bash
-npm install --save-dev @galaxy/cli
+npm install --save-dev @galaxy-kj/cli
 ```
 
 ## Quick Start

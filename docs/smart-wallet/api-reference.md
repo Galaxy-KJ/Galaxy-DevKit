@@ -20,9 +20,9 @@ If you only need standard Stellar account payments, use the core Stellar SDK ins
 
 ```ts
 import { Networks } from '@stellar/stellar-sdk';
-import { SmartWalletService } from '@galaxy/core-wallet/smart-wallet.service';
-import { WebAuthNProvider } from '@galaxy/core-wallet/auth/providers/WebAuthNProvider';
-import { BrowserCredentialBackend } from '@galaxy/core-wallet/credential-backends/browser.backend';
+import { SmartWalletService } from '@galaxy-kj/core-wallet';
+import { WebAuthNProvider } from '@galaxy-kj/core-wallet-auth/providers/WebAuthNProvider';
+import { BrowserCredentialBackend } from '@galaxy-kj/core-wallet/credential-backends/browser.backend';
 
 const provider = new WebAuthNProvider({ rpId: 'app.example.com' });
 const credentialBackend = new BrowserCredentialBackend();

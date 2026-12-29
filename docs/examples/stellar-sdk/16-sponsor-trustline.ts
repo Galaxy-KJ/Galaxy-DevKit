@@ -9,7 +9,7 @@ import {
   SponsoredTrustlineBuilder,
   SponsoredReservesManager,
   getDetailedBreakdown,
-} from '@galaxy/core/stellar-sdk';
+} from '@galaxy-kj/core-stellar-sdk';
 import { Keypair } from '@stellar/stellar-sdk';
 
 // Network configuration
