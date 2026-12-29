@@ -549,41 +549,78 @@ Public Key: GXXXXXX...
 
 ### Biometric Authentication
 
-Use biometric authentication for signing transactions.
+> **⚠ Experimental — no biometric verification is performed.**
+> The Galaxy CLI has no Touch ID, Windows Hello, or fingerprint provider.
+> Both subcommands require `--experimental` to acknowledge this limitation.
+> Signing is authorized by the wallet password only.
 
 #### Setup Biometric Auth
 
 **Syntax:**
 ```bash
-galaxy wallet biometric setup
+galaxy wallet biometric setup --experimental
 ```
 
 **Example:**
 ```bash
-galaxy wallet biometric setup
+galaxy wallet biometric setup --experimental
 ```
 
-**Note:** In CLI environment, uses simulated biometric provider. In production, integrate with system biometric APIs.
+**Note:** Running without `--experimental` exits immediately with an error. No biometric
+hardware is used; the flag is an explicit acknowledgment that no biometric check occurs.
 
 #### Sign with Biometric
 
 **Syntax:**
 ```bash
-galaxy wallet biometric sign <transaction-xdr> [options]
+galaxy wallet biometric sign <transaction-xdr> --experimental [options]
 ```
 
 **Arguments:**
 - `transaction-xdr` - Transaction XDR to sign
 
 **Options:**
-- `--wallet <name>` - Wallet name to sign with
-- `--network <network>` - Network (testnet/mainnet)
+- `--experimental` - Required acknowledgment that no biometric check is performed
+- `--wallet <name>` - Wallet name to sign with (required in `--json` / CI mode)
+- `--network <network>` - Network: `testnet` or `mainnet` (default: `testnet`)
+- `--password <password>` - Password for encrypted wallets (or set `GALAXY_WALLET_PASSWORD`)
 
-**Example:**
+**Examples:**
+
+Plaintext wallet (interactive):
 ```bash
 galaxy wallet biometric sign "AAAAAgAAAAD..." \
   --wallet my-wallet \
-  --network testnet
+  --network testnet \
+  --experimental
+```
+
+Encrypted wallet (password flag):
+```bash
+galaxy wallet biometric sign "AAAAAgAAAAD..." \
+  --wallet my-wallet \
+  --network testnet \
+  --password "my-wallet-password" \
+  --experimental
+```
+
+Encrypted wallet (environment variable — preferred for CI):
+```bash
+GALAXY_WALLET_PASSWORD="my-wallet-password" \
+  galaxy wallet biometric sign "AAAAAgAAAAD..." \
+  --wallet my-wallet \
+  --network testnet \
+  --experimental
+```
+
+JSON / non-interactive mode (requires `--wallet` and `--password` / `GALAXY_WALLET_PASSWORD`):
+```bash
+galaxy wallet biometric sign "AAAAAgAAAAD..." \
+  --wallet my-wallet \
+  --network testnet \
+  --password "my-wallet-password" \
+  --experimental \
+  --json
 ```
 
 ---

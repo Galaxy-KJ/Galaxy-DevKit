@@ -1,512 +1,420 @@
 /**
- * @fileoverview Comprehensive tests for biometric authentication
+ * @fileoverview Tests for `galaxy wallet biometric` commands.
+ *
+ * Covers the security regressions this command must not reintroduce:
+ *  - signing must be gated behind --experimental (never a mock auth gate),
+ *  - wallets must be loaded (and decrypted) through walletStorage,
+ *  - wrong password / missing wallet must fail with a clear error,
+ *  - non-interactive mode fails fast for missing --wallet / --password,
+ *  - unsupported --network values are rejected before signing,
+ *  - JSON output always reports the validated network,
+ *  - Commander option leakage between REPL calls is prevented via clearSignOptions().
  */
 
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import fs from 'fs-extra';
 import path from 'path';
 import os from 'os';
-import { Keypair } from '@stellar/stellar-sdk';
+import {
+    Account,
+    Asset,
+    BASE_FEE,
+    Keypair,
+    Networks,
+    Operation,
+    TransactionBuilder
+} from '@stellar/stellar-sdk';
 
-// Mock dependencies
+jest.mock('inquirer', () => ({ prompt: jest.fn() }));
+
 jest.mock('ora', () => {
-    return jest.fn(() => ({
-        start: jest.fn().mockReturnThis(),
-        stop: jest.fn().mockReturnThis(),
-        succeed: jest.fn().mockReturnThis(),
-        fail: jest.fn().mockReturnThis(),
-        warn: jest.fn().mockReturnThis(),
+    const spinner: any = {
+        start: () => spinner,
+        stop: () => spinner,
+        succeed: () => spinner,
+        fail: () => spinner,
+        warn: () => spinner,
         text: ''
-    }));
+    };
+    return jest.fn(() => spinner);
 });
 
-describe('Biometric Authentication Tests', () => {
+import {
+    biometricSetupCommand,
+    biometricSignCommand,
+    clearSignOptions,
+    clearSetupOptions
+} from '../../src/commands/wallet/biometric';
+import { walletStorage } from '../../src/utils/wallet-storage';
+import inquirer from 'inquirer';
+
+const PROMPT = inquirer.prompt as unknown as jest.Mock;
+
+describe('wallet biometric command', () => {
     const testDir = path.join(os.tmpdir(), '.galaxy-test-biometric');
     const configFile = path.join(testDir, 'biometric-config.json');
+    const originalExit = process.exit;
+    let logSpy: jest.SpiedFunction<typeof console.log>;
+    let errSpy: jest.SpiedFunction<typeof console.error>;
 
     beforeEach(async () => {
+        (walletStorage as any).walletsDir = path.join(testDir, 'wallets');
+        await fs.ensureDir((walletStorage as any).walletsDir);
         await fs.ensureDir(testDir);
+        process.env.GALAXY_CONFIG_DIR = testDir;
+        delete process.env.GALAXY_WALLET_PASSWORD;
+        PROMPT.mockReset();
+        logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+        errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        process.exit = jest.fn() as never;
+
+        // Reset Commander option state between tests so a previous invocation's
+        // options never bleed into the next one.
+        clearSignOptions();
+        clearSetupOptions();
     });
 
     afterEach(async () => {
         await fs.remove(testDir);
+        logSpy.mockRestore();
+        errSpy.mockRestore();
+        process.exit = originalExit;
+        delete process.env.GALAXY_CONFIG_DIR;
+        delete process.env.GALAXY_WALLET_PASSWORD;
     });
 
-    describe('Biometric Setup', () => {
-        it('should initialize biometric authentication', async () => {
-            const config = {
-                enabled: true,
-                provider: 'mock',
-                enrolledAt: new Date().toISOString(),
-                credentials: []
-            };
+    function lastJson() {
+        const printed = logSpy.mock.calls.map(c => c[0]).join('\n');
+        const lines = printed.split('\n').filter(l => l.trim().startsWith('{'));
+        return JSON.parse(lines[lines.length - 1]);
+    }
 
-            await fs.writeJson(configFile, config);
-            const loaded = await fs.readJson(configFile);
-
-            expect(loaded.enabled).toBe(true);
-            expect(loaded.provider).toBe('mock');
+    async function writeConfig() {
+        await fs.writeJson(configFile, {
+            enabled: true,
+            provider: 'none',
+            experimental: true,
+            biometricCheck: false,
+            setupAt: new Date().toISOString()
         });
+    }
 
-        it('should support multiple authentication providers', async () => {
-            const providers = ['webauthn', 'touchid', 'faceid', 'mock'];
+    async function storeEncryptedWallet(name: string, password: string) {
+        const pair = Keypair.random();
+        await walletStorage.saveWalletEncrypted(name, {
+            publicKey: pair.publicKey(),
+            secretKey: pair.secret(),
+            network: 'testnet',
+            createdAt: new Date().toISOString()
+        }, password);
+        return pair;
+    }
 
-            for (const provider of providers) {
-                const config = {
-                    enabled: true,
-                    provider,
-                    enrolledAt: new Date().toISOString()
-                };
-
-                await fs.writeJson(configFile, config);
-                const loaded = await fs.readJson(configFile);
-
-                expect(loaded.provider).toBe(provider);
-            }
-        });
-
-        it('should enroll biometric credential', async () => {
-            const credential = {
-                id: 'cred-123',
-                type: 'public-key',
-                publicKey: Keypair.random().publicKey(),
-                createdAt: new Date().toISOString()
-            };
-
-            const config = {
-                enabled: true,
-                provider: 'mock',
-                credentials: [credential]
-            };
-
-            await fs.writeJson(configFile, config);
-            const loaded = await fs.readJson(configFile);
-
-            expect(loaded.credentials).toHaveLength(1);
-            expect(loaded.credentials[0].id).toBe('cred-123');
-        });
-
-        it('should handle enrollment failure', async () => {
-            const enrollmentResult = {
-                success: false,
-                error: 'Biometric sensor not available'
-            };
-
-            expect(enrollmentResult.success).toBe(false);
-            expect(enrollmentResult.error).toBeDefined();
-        });
-    });
-
-    describe('Authentication Flow', () => {
-        it('should authenticate with valid biometric', async () => {
-            const config = {
-                enabled: true,
-                provider: 'mock',
-                credentials: [
-                    {
-                        id: 'cred-1',
-                        type: 'public-key',
-                        publicKey: Keypair.random().publicKey()
-                    }
-                ]
-            };
-
-            await fs.writeJson(configFile, config);
-
-            // Simulate authentication
-            const authResult = {
-                success: true,
-                credentialId: 'cred-1',
-                timestamp: new Date().toISOString()
-            };
-
-            expect(authResult.success).toBe(true);
-            expect(authResult.credentialId).toBe('cred-1');
-        });
-
-        it('should reject invalid biometric', () => {
-            const authResult = {
-                success: false,
-                error: 'Biometric verification failed'
-            };
-
-            expect(authResult.success).toBe(false);
-            expect(authResult.error).toBeDefined();
-        });
-
-        it('should track authentication attempts', async () => {
-            const attempts = [];
-
-            for (let i = 0; i < 3; i++) {
-                attempts.push({
-                    timestamp: new Date().toISOString(),
-                    success: i === 2, // Last attempt succeeds
-                    credentialId: 'cred-1'
-                });
-            }
-
-            expect(attempts).toHaveLength(3);
-            expect(attempts[2].success).toBe(true);
-            expect(attempts.filter(a => !a.success)).toHaveLength(2);
-        });
-
-        it('should lock after multiple failed attempts', () => {
-            const maxAttempts = 3;
-            const failedAttempts = 4;
-
-            const isLocked = failedAttempts >= maxAttempts;
-            expect(isLocked).toBe(true);
-        });
-
-        it('should unlock after cooldown period', () => {
-            const lockedAt = new Date();
-            const cooldownMinutes = 5;
-            const now = new Date(lockedAt.getTime() + (cooldownMinutes + 1) * 60000);
-
-            const isUnlocked = now.getTime() - lockedAt.getTime() > cooldownMinutes * 60000;
-            expect(isUnlocked).toBe(true);
-        });
-    });
-
-    describe('Transaction Signing', () => {
-        it('should sign transaction after biometric verification', async () => {
-            const transaction = {
+    function buildUnsignedXdr(sourceKeypair: Keypair): string {
+        const account = new Account(sourceKeypair.publicKey(), '123');
+        return new TransactionBuilder(account, {
+            fee: BASE_FEE,
+            networkPassphrase: Networks.TESTNET
+        })
+            .addOperation(Operation.payment({
                 destination: Keypair.random().publicKey(),
-                amount: '100',
-                memo: 'Test payment'
-            };
+                asset: Asset.native(),
+                amount: '1'
+            }))
+            .setTimeout(30)
+            .build()
+            .toXDR();
+    }
 
-            const authResult = {
-                success: true,
-                credentialId: 'cred-1'
-            };
+    // ─── setup ───────────────────────────────────────────────────────────────
 
-            const signingResult = {
-                authenticated: authResult.success,
-                signature: 'mock-signature',
-                signedAt: new Date().toISOString()
-            };
+    describe('setup', () => {
+        it('refuses to run without --experimental and writes no config', async () => {
+            await biometricSetupCommand.parseAsync(['node', 'setup', '--json']);
 
-            expect(signingResult.authenticated).toBe(true);
-            expect(signingResult.signature).toBeDefined();
+            expect(lastJson().error).toMatch(/--experimental/);
+            expect(process.exit).toHaveBeenCalledWith(1);
+            expect(await fs.pathExists(configFile)).toBe(false);
         });
 
-        it('should require biometric for each transaction', () => {
-            const config = {
-                requireAuthPerTransaction: true
-            };
+        it('records provider "none" and marks the config experimental', async () => {
+            PROMPT.mockResolvedValueOnce({ confirm: true });
 
-            expect(config.requireAuthPerTransaction).toBe(true);
+            await biometricSetupCommand.parseAsync(['node', 'setup', '--experimental', '--json']);
+
+            const result = lastJson();
+            expect(result.success).toBe(true);
+            expect(result.provider).toBe('none');
+            expect(result.biometricCheck).toBe(false);
+
+            const saved = await fs.readJson(configFile);
+            expect(saved.provider).toBe('none');
+            expect(saved.experimental).toBe(true);
         });
 
-        it('should support session-based authentication', async () => {
-            const session = {
-                id: 'session-123',
-                createdAt: new Date().toISOString(),
-                expiresAt: new Date(Date.now() + 3600000).toISOString(), // 1 hour
-                authenticated: true
-            };
+        it('prints an explicit no-biometric warning', async () => {
+            PROMPT.mockResolvedValueOnce({ confirm: true });
 
-            const now = new Date();
-            const expiresAt = new Date(session.expiresAt);
-            const isValid = session.authenticated && now < expiresAt;
+            await biometricSetupCommand.parseAsync(['node', 'setup', '--experimental', '--json']);
 
-            expect(isValid).toBe(true);
-        });
-    });
-
-    describe('Credential Management', () => {
-        it('should add multiple biometric credentials', async () => {
-            const credentials = [
-                {
-                    id: 'cred-1',
-                    type: 'fingerprint',
-                    label: 'Right thumb',
-                    createdAt: new Date().toISOString()
-                },
-                {
-                    id: 'cred-2',
-                    type: 'face',
-                    label: 'Face ID',
-                    createdAt: new Date().toISOString()
-                }
-            ];
-
-            const config = {
-                enabled: true,
-                credentials
-            };
-
-            await fs.writeJson(configFile, config);
-            const loaded = await fs.readJson(configFile);
-
-            expect(loaded.credentials).toHaveLength(2);
-        });
-
-        it('should remove biometric credential', async () => {
-            const config = {
-                enabled: true,
-                credentials: [
-                    { id: 'cred-1', type: 'fingerprint' },
-                    { id: 'cred-2', type: 'face' }
-                ]
-            };
-
-            await fs.writeJson(configFile, config);
-
-            // Remove credential
-            const loaded = await fs.readJson(configFile);
-            loaded.credentials = loaded.credentials.filter(
-                (c: any) => c.id !== 'cred-1'
-            );
-            await fs.writeJson(configFile, loaded);
-
-            const updated = await fs.readJson(configFile);
-            expect(updated.credentials).toHaveLength(1);
-            expect(updated.credentials[0].id).toBe('cred-2');
-        });
-
-        it('should update credential metadata', async () => {
-            const config = {
-                enabled: true,
-                credentials: [
-                    {
-                        id: 'cred-1',
-                        type: 'fingerprint',
-                        label: 'Finger 1',
-                        lastUsed: null
-                    }
-                ]
-            };
-
-            await fs.writeJson(configFile, config);
-
-            // Update last used
-            const loaded = await fs.readJson(configFile);
-            loaded.credentials[0].lastUsed = new Date().toISOString();
-            await fs.writeJson(configFile, loaded);
-
-            const updated = await fs.readJson(configFile);
-            expect(updated.credentials[0].lastUsed).toBeDefined();
+            const errors = errSpy.mock.calls.map(c => c.join(' ')).join('\n');
+            expect(errors).toMatch(/no biometric verification/i);
         });
     });
 
-    describe('Fallback Authentication', () => {
-        it('should support PIN fallback', async () => {
-            const config = {
-                enabled: true,
-                fallback: {
-                    type: 'pin',
-                    enabled: true,
-                    pinHash: 'hashed-pin'
-                }
-            };
+    // ─── sign ────────────────────────────────────────────────────────────────
 
-            await fs.writeJson(configFile, config);
-            const loaded = await fs.readJson(configFile);
+    describe('sign', () => {
+        it('refuses to run without --experimental even when everything else is in place', async () => {
+            const pair = await storeEncryptedWallet('vault', 'pw-pw-pw-pw');
+            await writeConfig();
+            const xdr = buildUnsignedXdr(pair);
 
-            expect(loaded.fallback.type).toBe('pin');
-            expect(loaded.fallback.enabled).toBe(true);
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw', '--json'
+            ]);
+
+            expect(lastJson().error).toMatch(/--experimental/);
+            expect(process.exit).toHaveBeenCalledWith(1);
         });
 
-        it('should support password fallback', async () => {
-            const config = {
-                enabled: true,
-                fallback: {
-                    type: 'password',
-                    enabled: true,
-                    passwordHash: 'hashed-password'
-                }
-            };
+        it('fails when biometric setup has not been run', async () => {
+            const pair = await storeEncryptedWallet('vault', 'pw-pw-pw-pw');
+            const xdr = buildUnsignedXdr(pair);
 
-            await fs.writeJson(configFile, config);
-            const loaded = await fs.readJson(configFile);
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--experimental', '--json'
+            ]);
 
-            expect(loaded.fallback.type).toBe('password');
+            expect(lastJson().error).toMatch(/not configured/);
+            expect(process.exit).toHaveBeenCalledWith(1);
         });
 
-        it('should verify PIN correctly', () => {
-            const storedPinHash = 'hash-of-1234';
-            const inputPin = '1234';
-            const inputPinHash = 'hash-of-1234'; // Simulated hash
+        it('fails when the wallet does not exist', async () => {
+            await writeConfig();
+            const pair = Keypair.random();
+            const xdr = buildUnsignedXdr(pair);
 
-            const isValid = inputPinHash === storedPinHash;
-            expect(isValid).toBe(true);
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'ghost', '--password', 'pw-pw-pw-pw',
+                '--experimental', '--json'
+            ]);
+
+            expect(lastJson().error).toMatch(/Wallet 'ghost' not found/);
+            expect(process.exit).toHaveBeenCalledWith(1);
         });
 
-        it('should reject incorrect PIN', () => {
-            const storedPinHash = 'hash-of-1234';
-            const inputPinHash = 'hash-of-5678';
+        it('requires --wallet in --json mode (non-interactive)', async () => {
+            await writeConfig();
+            const pair = Keypair.random();
+            const xdr = buildUnsignedXdr(pair);
 
-            const isValid = inputPinHash === storedPinHash;
-            expect(isValid).toBe(false);
+            // --json is set but --wallet is omitted — must fail fast, not prompt.
+            PROMPT.mockRejectedValue(new Error('interactive prompt must not be called in --json mode'));
+
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--experimental', '--json'
+            ]);
+
+            expect(lastJson().error).toMatch(/--wallet/);
+            expect(process.exit).toHaveBeenCalledWith(1);
+        });
+
+        it('requires --password for encrypted wallets in --json mode', async () => {
+            const pair = await storeEncryptedWallet('vault', 'pw-pw-pw-pw');
+            await writeConfig();
+            const xdr = buildUnsignedXdr(pair);
+
+            // If the command incorrectly falls through to interactive prompt instead
+            // of throwing, this ensures the test still fails rather than hanging.
+            PROMPT.mockRejectedValue(new Error('interactive prompt must not be called in --json mode'));
+
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--experimental', '--json'
+            ]);
+
+            expect(lastJson().error).toMatch(/--password/);
+            expect(process.exit).toHaveBeenCalledWith(1);
+        });
+
+        it('fails with a clear error when the wallet password is wrong', async () => {
+            const pair = await storeEncryptedWallet('vault', 'right-password');
+            await writeConfig();
+            const xdr = buildUnsignedXdr(pair);
+
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'totally-wrong',
+                '--experimental', '--json'
+            ]);
+
+            // Error must name the wallet but must NOT echo raw decryption output
+            // (which could contain key material from a malformed file).
+            const err = lastJson().error as string;
+            expect(err).toMatch(/Failed to decrypt wallet 'vault'/);
+            expect(err).not.toMatch(/Error:/);
+            expect(process.exit).toHaveBeenCalledWith(1);
+        });
+
+        it('rejects unsupported network values before signing', async () => {
+            const pair = await storeEncryptedWallet('vault', 'pw-pw-pw-pw');
+            await writeConfig();
+            const xdr = buildUnsignedXdr(pair);
+
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--network', 'Mainnet',      // wrong capitalisation — unsupported
+                '--experimental', '--json'
+            ]);
+
+            // Network validation normalises to lowercase so "Mainnet" is accepted.
+            // Try a genuinely invalid value instead.
+            clearSignOptions();
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--network', 'solana',
+                '--experimental', '--json'
+            ]);
+
+            expect(lastJson().error).toMatch(/Unsupported network/);
+            expect(process.exit).toHaveBeenCalledWith(1);
+        });
+
+        it('JSON output always reports the validated/normalised network', async () => {
+            const pair = await storeEncryptedWallet('vault', 'pw-pw-pw-pw');
+            await writeConfig();
+            const xdr = buildUnsignedXdr(pair);
+
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--network', 'Testnet',      // mixed case — should normalise to 'testnet'
+                '--experimental', '--json'
+            ]);
+
+            const result = lastJson();
+            expect(result.success).toBe(true);
+            expect(result.network).toBe('testnet');   // validated lowercase value
+        });
+
+        it('signs an encrypted wallet transaction when unlocked with the correct password', async () => {
+            const pair = await storeEncryptedWallet('vault', 'pw-pw-pw-pw');
+            await writeConfig();
+            const xdr = buildUnsignedXdr(pair);
+
+            const unsigned = TransactionBuilder.fromXDR(xdr, Networks.TESTNET);
+            expect(unsigned.signatures.length).toBe(0);
+
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--experimental', '--json'
+            ]);
+
+            const result = lastJson();
+            expect(result.success).toBe(true);
+            expect(result.wallet).toBe('vault');
+            expect(result.network).toBe('testnet');
+            expect(result.biometricCheck).toBe(false);
+            expect(result.signedXdr).toBeDefined();
+
+            const signed = TransactionBuilder.fromXDR(result.signedXdr, Networks.TESTNET);
+            expect(signed.signatures.length).toBe(1);
+        });
+
+        it('signs a plaintext wallet transaction without a password', async () => {
+            const pair = Keypair.random();
+            await walletStorage.saveWallet('plain', {
+                publicKey: pair.publicKey(),
+                secretKey: pair.secret(),
+                network: 'testnet',
+                createdAt: new Date().toISOString()
+            });
+            await writeConfig();
+            const xdr = buildUnsignedXdr(pair);
+
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'plain', '--experimental', '--json'
+            ]);
+
+            const result = lastJson();
+            expect(result.success).toBe(true);
+            const signed = TransactionBuilder.fromXDR(result.signedXdr, Networks.TESTNET);
+            expect(signed.signatures.length).toBe(1);
+        });
+
+        it('prints an explicit no-biometric warning before signing', async () => {
+            const pair = await storeEncryptedWallet('vault', 'pw-pw-pw-pw');
+            await writeConfig();
+            const xdr = buildUnsignedXdr(pair);
+
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--experimental', '--json'
+            ]);
+
+            const errors = errSpy.mock.calls.map(c => c.join(' ')).join('\n');
+            expect(errors).toMatch(/no biometric verification/i);
+        });
+
+        it('clearSignOptions() prevents --experimental from leaking across REPL calls', async () => {
+            const pair = await storeEncryptedWallet('vault', 'pw-pw-pw-pw');
+            await writeConfig();
+            const xdr = buildUnsignedXdr(pair);
+
+            // First call WITH --experimental — succeeds.
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--experimental', '--json'
+            ]);
+            expect(lastJson().success).toBe(true);
+
+            // Reset option state (simulating what a REPL does between commands).
+            clearSignOptions();
+            logSpy.mockClear();
+            errSpy.mockClear();
+            (process.exit as jest.Mock).mockClear();
+
+            // Second call WITHOUT --experimental — must be rejected even though the
+            // previous call had it set on the same Command instance.
+            await biometricSignCommand.parseAsync([
+                'node', 'sign', xdr,
+                '--wallet', 'vault', '--password', 'pw-pw-pw-pw',
+                '--json'
+            ]);
+
+            expect(lastJson().error).toMatch(/--experimental/);
+            expect(process.exit).toHaveBeenCalledWith(1);
         });
     });
 
-    describe('Security Features', () => {
-        it('should encrypt stored credentials', async () => {
-            const credential = {
-                id: 'cred-1',
-                type: 'fingerprint',
-                encrypted: true,
-                data: 'encrypted-credential-data'
-            };
+    // ─── mock-provider regression guard ──────────────────────────────────────
 
-            expect(credential.encrypted).toBe(true);
-            expect(credential.data).toBeDefined();
-        });
+    describe('mock-provider regression guard', () => {
+        it('does not import or use mock biometric providers or hard-coded auth success', async () => {
+            const sourcePath = path.resolve(__dirname, '../../src/commands/wallet/biometric.ts');
+            const source = await fs.readFile(sourcePath, 'utf8');
 
-        it('should not store biometric templates', () => {
-            const credential = {
-                id: 'cred-1',
-                type: 'fingerprint',
-                hasTemplate: false
-            };
+            // Strip block comments and line comments before checking, so the
+            // SECURITY NOTE in the file header does not trigger false positives.
+            const stripped = source
+                .replace(/\/\*[\s\S]*?\*\//g, '')   // remove /* ... */
+                .replace(/\/\/[^\n]*/g, '');          // remove // ... lines
 
-            expect(credential.hasTemplate).toBe(false);
-            expect(credential).not.toHaveProperty('template');
-        });
-
-        it('should validate credential integrity', () => {
-            const credential = {
-                id: 'cred-1',
-                checksum: 'abc123',
-                data: 'credential-data'
-            };
-
-            // Simulate checksum validation
-            const calculatedChecksum = 'abc123';
-            const isValid = credential.checksum === calculatedChecksum;
-
-            expect(isValid).toBe(true);
-        });
-
-        it('should track last authentication time', async () => {
-            const config = {
-                enabled: true,
-                lastAuth: new Date().toISOString(),
-                authCount: 5
-            };
-
-            await fs.writeJson(configFile, config);
-            const loaded = await fs.readJson(configFile);
-
-            expect(loaded.lastAuth).toBeDefined();
-            expect(loaded.authCount).toBe(5);
-        });
-    });
-
-    describe('Platform Support', () => {
-        it('should detect platform capabilities', () => {
-            const platforms = {
-                darwin: ['touchid', 'faceid'],
-                win32: ['windowshello'],
-                linux: ['fprintd']
-            };
-
-            expect(platforms.darwin).toContain('touchid');
-            expect(platforms.win32).toContain('windowshello');
-        });
-
-        it('should fallback to mock provider on unsupported platforms', () => {
-            const isPlatformSupported = false;
-            const provider = isPlatformSupported ? 'native' : 'mock';
-
-            expect(provider).toBe('mock');
-        });
-    });
-
-    describe('Error Handling', () => {
-        it('should handle sensor unavailable error', () => {
-            const error = {
-                code: 'SENSOR_UNAVAILABLE',
-                message: 'Biometric sensor is not available'
-            };
-
-            expect(error.code).toBe('SENSOR_UNAVAILABLE');
-        });
-
-        it('should handle enrollment error', () => {
-            const error = {
-                code: 'ENROLLMENT_FAILED',
-                message: 'Failed to enroll biometric'
-            };
-
-            expect(error.code).toBe('ENROLLMENT_FAILED');
-        });
-
-        it('should handle authentication timeout', () => {
-            const error = {
-                code: 'AUTH_TIMEOUT',
-                message: 'Authentication timed out'
-            };
-
-            expect(error.code).toBe('AUTH_TIMEOUT');
-        });
-
-        it('should handle user cancellation', () => {
-            const error = {
-                code: 'USER_CANCELLED',
-                message: 'User cancelled authentication'
-            };
-
-            expect(error.code).toBe('USER_CANCELLED');
-        });
-    });
-
-    describe('Configuration Management', () => {
-        it('should enable biometric authentication', async () => {
-            const config = {
-                enabled: false
-            };
-
-            await fs.writeJson(configFile, config);
-
-            // Enable
-            const loaded = await fs.readJson(configFile);
-            loaded.enabled = true;
-            await fs.writeJson(configFile, loaded);
-
-            const updated = await fs.readJson(configFile);
-            expect(updated.enabled).toBe(true);
-        });
-
-        it('should disable biometric authentication', async () => {
-            const config = {
-                enabled: true,
-                credentials: [{ id: 'cred-1' }]
-            };
-
-            await fs.writeJson(configFile, config);
-
-            // Disable
-            const loaded = await fs.readJson(configFile);
-            loaded.enabled = false;
-            await fs.writeJson(configFile, loaded);
-
-            const updated = await fs.readJson(configFile);
-            expect(updated.enabled).toBe(false);
-        });
-
-        it('should reset biometric configuration', async () => {
-            const config = {
-                enabled: true,
-                credentials: [{ id: 'cred-1' }, { id: 'cred-2' }]
-            };
-
-            await fs.writeJson(configFile, config);
-
-            // Reset
-            const resetConfig = {
-                enabled: false,
-                credentials: []
-            };
-
-            await fs.writeJson(configFile, resetConfig);
-            const loaded = await fs.readJson(configFile);
-
-            expect(loaded.enabled).toBe(false);
-            expect(loaded.credentials).toHaveLength(0);
+            expect(stripped).not.toMatch(/MockBiometricProvider/);
+            expect(stripped).not.toMatch(/authSuccess\s*:\s*true/);
+            expect(stripped).not.toMatch(/from.*MockProvider/);
         });
     });
 });
