@@ -82,6 +82,25 @@ export interface WebSocketConfig {
   };
 }
 
+const DEFAULT_HORIZON_URLS = {
+  testnet: 'https://horizon-testnet.stellar.org',
+  mainnet: 'https://horizon.stellar.org',
+} as const;
+
+export function resolveStellarNetworkConfig(env: NodeJS.ProcessEnv = process.env): {
+  network: 'testnet' | 'mainnet';
+  horizonUrl: string;
+} {
+  const network: 'testnet' | 'mainnet' = env.STELLAR_NETWORK === 'mainnet' ? 'mainnet' : 'testnet';
+  const horizonUrl = env.STELLAR_HORIZON_URL || DEFAULT_HORIZON_URLS[network];
+  if (network === 'mainnet' && horizonUrl.toLowerCase().includes('testnet')) {
+    throw new Error(
+      `Invalid network configuration: STELLAR_NETWORK=mainnet cannot use testnet Horizon URL "${horizonUrl}"`
+    );
+  }
+  return { network, horizonUrl };
+}
+
 /**
  * Load and validate environment variables
  */
@@ -133,10 +152,7 @@ function loadConfig(): WebSocketConfig {
       anonKey: process.env.SUPABASE_ANON_KEY!,
       serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY!
     },
-    stellar: {
-      network: (process.env.STELLAR_NETWORK || 'testnet') as 'testnet' | 'mainnet',
-      horizonUrl: process.env.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org'
-    },
+    stellar: resolveStellarNetworkConfig(),
     market: {
       maxStalenessMs: parseInt(process.env.MARKET_STALENESS_MS || '60000', 10),
       pricePollIntervalMs: parseInt(process.env.MARKET_PRICE_POLL_MS || '5000', 10),

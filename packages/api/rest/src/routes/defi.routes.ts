@@ -14,6 +14,7 @@ import {
     removeLiquiditySchema, swapSchema,
 } from '../validators/defi-validators';
 import { AuditLogger } from '../services/audit-logger';
+import { getNetworkConfig } from '../config/network-config';
 
 const auditLogger = new AuditLogger();
 
@@ -42,15 +43,22 @@ function logDefiOperation(
     });
 }
 
-// Default configuration for protocols (can be moved to a config file or env vars)
+function buildDefaultNetworkConfig(): ProtocolConfig['network'] {
+    const net = getNetworkConfig();
+    return {
+        network: net.network === 'mainnet' ? 'mainnet' : 'testnet',
+        horizonUrl: net.horizonUrl,
+        sorobanRpcUrl: net.rpcUrl,
+        passphrase: net.networkPassphrase,
+    };
+}
+
+// Default configuration for protocols (resolved dynamically from shared network config)
 const defaultConfig: Omit<ProtocolConfig, 'protocolId'> = {
     name: 'DeFi REST API',
     metadata: {},
-    network: {
-        network: 'testnet',
-        horizonUrl: process.env.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org',
-        sorobanRpcUrl: process.env.STELLAR_RPC_URL || 'https://soroban-testnet.stellar.org',
-        passphrase: process.env.STELLAR_NETWORK_PASSPHRASE || 'Test SDF Network ; September 2015',
+    get network() {
+        return buildDefaultNetworkConfig();
     },
     contractAddresses: {
         pool: process.env.BLEND_POOL_ADDRESS || 'CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF',

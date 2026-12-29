@@ -12,16 +12,15 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import {
   Keypair,
   TransactionBuilder,
-  Networks,
   Transaction,
   FeeBumpTransaction,
   rpc,
 } from "@stellar/stellar-sdk";
+import { getNetworkConfig } from "../../config/network-config";
 
 // ---------------------------------------------------------------------------
 // Environment defaults
 // ---------------------------------------------------------------------------
-const DEFAULT_STELLAR_RPC_URL = "https://soroban-testnet.stellar.org";
 const DEFAULT_BASE_FEE = "1000000"; // 0.1 XLM
 
 // ---------------------------------------------------------------------------
@@ -54,7 +53,7 @@ function getSupabaseClient(): SupabaseClient {
  * Throws a descriptive string on failure.
  */
 function parseSignedXdr(signedTxXdr: string): Transaction {
-  const networkPassphrase = process.env.STELLAR_NETWORK_PASSPHRASE || Networks.TESTNET;
+  const { networkPassphrase } = getNetworkConfig();
   try {
     const tx = TransactionBuilder.fromXDR(
       signedTxXdr,
@@ -82,7 +81,7 @@ function buildFeeBump(innerTx: Transaction): FeeBumpTransaction {
     throw new Error("FEE_SPONSOR_SECRET_KEY is not configured");
   }
 
-  const networkPassphrase = process.env.STELLAR_NETWORK_PASSPHRASE || Networks.TESTNET;
+  const { networkPassphrase } = getNetworkConfig();
   const baseFee = process.env.FEE_BUMP_BASE_FEE || DEFAULT_BASE_FEE;
   const sponsorKeypair = Keypair.fromSecret(secretKey);
 
@@ -216,7 +215,7 @@ router.post(
       // ---- 5. Submit to Stellar RPC ---------------------------------
       let rpcResult: rpc.Api.SendTransactionResponse;
       try {
-        const server = new rpc.Server(process.env.STELLAR_RPC_URL || DEFAULT_STELLAR_RPC_URL);
+        const server = new rpc.Server(getNetworkConfig().rpcUrl);
         rpcResult = await server.sendTransaction(feeBumpTx);
       } catch (rpcErr: any) {
         requestLogger(req, log).error({ error: rpcErr?.message ?? String(rpcErr) }, 'Stellar RPC submission failed');
@@ -245,7 +244,7 @@ router.post(
       let ledger: number | undefined;
 
       if (rpcResult.status === "PENDING") {
-        const server = new rpc.Server(process.env.STELLAR_RPC_URL || DEFAULT_STELLAR_RPC_URL);
+        const server = new rpc.Server(getNetworkConfig().rpcUrl);
         const confirmed = await pollTransaction(server, txHash);
         if (confirmed.status === "SUCCESS") {
           ledger = confirmed.ledger;
