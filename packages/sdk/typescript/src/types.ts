@@ -5,6 +5,20 @@ export type Network = 'testnet' | 'mainnet';
 
 export interface RequestOptions {
   signal?: AbortSignal;
+  /** Sent as `Idempotency-Key`. A POST is retried only when this is set, so the
+   * server must treat repeated requests with the same key as one operation. */
+  idempotencyKey?: string;
+}
+
+/** Automatic retries for transient failures. Only GET requests, and POST
+ * requests that carry an `idempotencyKey`, are retried. */
+export interface RetryOptions {
+  /** Extra attempts after the first one. Default 2; 0 turns retries off. */
+  maxRetries?: number;
+  /** Backoff base: attempt n waits a random time in [0, baseDelayMs * 2^n). Default 500. */
+  baseDelayMs?: number;
+  /** Upper bound for any single wait, including a server `Retry-After`. Default 10000. */
+  maxDelayMs?: number;
 }
 
 export interface GalaxyClientOptions {
@@ -13,7 +27,9 @@ export interface GalaxyClientOptions {
   apiKey?: string;
   /** Current REST DeFi configuration supports testnet only. */
   network?: Network;
+  /** Per-attempt timeout; each retry gets a fresh one. */
   timeoutMs?: number;
+  retry?: RetryOptions;
   /** Injectable HTTP layer; defaults to the browser/Node native fetch. */
   fetch?: typeof fetch;
 }
