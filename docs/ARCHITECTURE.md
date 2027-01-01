@@ -1156,6 +1156,13 @@ The DeFi protocols package (`@galaxy-kj/core-defi-protocols`) provides a unified
 
 ### Architecture Layers
 
+SDEX quote enrichment reads Horizon's strict-send output, then a best-bid
+snapshot for direct paths or a small strict-send quote for the same multi-hop
+path. The adapter computes percentage price impact and a configurable slippage
+minimum before returning the standard `SwapQuote`. The aggregator consumes this
+impact metadata while ranking executable output. Missing reference data fails
+the venue quote. See [SDEX quotes](guides/sdex-quotes.md).
+
 Blend loads pool metadata, reserves, and token metadata from the ledger via the
 Blend SDK, caching the complete snapshot with a TTL and sharing concurrent
 refreshes. Liquidation discovery gets unique users from a configured indexer or

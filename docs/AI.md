@@ -398,6 +398,16 @@ Event-driven system for DeFi automation with:
 
 ### 4. DeFi Protocol Integration
 
+SDEX `getSwapQuote` accepts an optional fourth `slippageTolerance` argument,
+falling back to `ProtocolConfig.slippageTolerance` and then 0.01. Use fractions
+for slippage (0 through 0.5), but percentage units for returned `priceImpact`.
+For example, `await sdex.getSwapQuote(xlm, usdc, '100', 0.02)` allows 2% slippage.
+The adapter uses the input/output book's best bid for direct routes and a small
+strict-send query matching the intermediate assets for multi-hop routes. Never
+substitute zero when spot data is unavailable. See the
+[SDEX quote guide](guides/sdex-quotes.md) and
+`packages/core/defi-protocols/src/protocols/sdex/sdex-protocol.ts`.
+
 Blend pool discovery uses `PoolV2.load()` and `TokenMetadata.load()` to build an
 atomic cached snapshot. Use `getPoolConfig()` to read it; configure
 `poolConfigTtlMs`, `eventLookbackLedgers`, and optional `indexerUrl` through

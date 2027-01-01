@@ -30,6 +30,7 @@ import {
   LiquidityPool,
 } from '../../types/defi-types.js';
 import { InvalidOperationError } from '../../errors/index.js';
+import { DEFAULT_SLIPPAGE } from '../../constants/protocols.js';
 import {
   toStellarAsset,
   assetsMatch,
@@ -229,22 +230,33 @@ export class SdexProtocol extends BaseProtocol {
    * Get a swap quote using Horizon strict-send path-finding.
    *
    * The best path is the one that maximises `destination_amount`.
-   * A 1 % default slippage tolerance is applied to derive `minimumReceived`.
+   * Price impact is `(spotPrice - amountOut / amountIn) / spotPrice * 100`,
+   * in percentage units. Direct paths use the best bid in the input/output
+   * order book (output units per input unit). Multi-hop paths use a small
+   * strict-send quote with the same intermediate assets as a spot estimate.
+   * Missing or invalid reference prices reject the quote, rather than imply
+   * zero impact. Negative impact denotes price improvement versus the snapshot.
+   * Slippage defaults to config.slippageTolerance, then DEFAULT_SLIPPAGE (1%).
    *
    * @param tokenIn  - Source asset.
    * @param tokenOut - Destination asset.
    * @param amountIn - Exact amount of source asset to send.
+   * @param slippageTolerance - Fraction from 0 to 0.5 inclusive (0.01 = 1%).
    * @returns Swap quote with best path and minimum received amount.
    */
   public async getSwapQuote(
     tokenIn: Asset,
     tokenOut: Asset,
     amountIn: string,
+    slippageTolerance = this.config.slippageTolerance ?? Number(DEFAULT_SLIPPAGE),
   ): Promise<SwapQuote> {
     this.ensureInitialized();
     this.validateAsset(tokenIn);
     this.validateAsset(tokenOut);
     this.validateAmount(amountIn);
+    if (!Number.isFinite(slippageTolerance) || slippageTolerance < 0 || slippageTolerance > 0.5) {
+      throw new Error('slippageTolerance must be between 0 and 0.5 (0% to 50%)');
+    }
 
     if (assetsMatch(tokenIn, tokenOut)) {
       throw new Error('Source and destination assets must be different');
@@ -265,17 +277,23 @@ export class SdexProtocol extends BaseProtocol {
       // Horizon returns paths sorted by descending destination_amount; pick first.
       const bestPathRecord = paths.records[0] as unknown as HorizonPathRecord;
       const amountOut = bestPathRecord.destination_amount;
-      const slippageTolerance = 0.01; // 1 % default
+      const spotPrice = await this.getSpotPrice(tokenIn, tokenOut, amountIn, bestPathRecord);
+      const executionPrice = new BigNumber(amountOut).dividedBy(amountIn);
+      if (!executionPrice.isFinite() || !executionPrice.gt(0)) {
+        throw new Error('Invalid SDEX execution price');
+      }
+      const priceImpact = spotPrice.minus(executionPrice).dividedBy(spotPrice)
+        .multipliedBy(100).toFixed(7);
       const minimumReceived = new BigNumber(amountOut)
-        .multipliedBy(1 - slippageTolerance)
-        .toFixed(7);
+        .multipliedBy(new BigNumber(1).minus(slippageTolerance))
+        .toFixed(7, BigNumber.ROUND_DOWN);
 
       return {
         tokenIn,
         tokenOut,
         amountIn,
         amountOut,
-        priceImpact: '0', // Horizon doesn't return price-impact explicitly
+        priceImpact,
         minimumReceived,
         path: bestPathRecord.path.map((p) => {
           if (p.asset_type === 'native') return 'XLM';
@@ -286,6 +304,46 @@ export class SdexProtocol extends BaseProtocol {
     } catch (error) {
       this.handleError(error, 'getSwapQuote');
     }
+  }
+
+  /** Estimate output/input spot price without comparing different multi-hop routes. */
+  private async getSpotPrice(
+    tokenIn: Asset,
+    tokenOut: Asset,
+    amountIn: string,
+    quotedPath: HorizonPathRecord,
+  ): Promise<BigNumber> {
+    if (quotedPath.path.length === 0) {
+      // Selling the base asset consumes bids. Reversing the input/output pair
+      // reverses the book too, so the bid is always in output/input units.
+      const book = await this.getOrderBook(tokenIn, tokenOut, 1);
+      const bid = new BigNumber(book.bids[0]?.price ?? 'NaN');
+      if (!bid.isFinite() || !bid.gt(0)) {
+        throw new Error('Cannot estimate SDEX spot price: no valid best bid');
+      }
+      return bid;
+    }
+
+    // Probe at 0.1% of the trade, capped at one source unit and floored at
+    // one stroop. Seven-decimal rounding respects Stellar amount precision.
+    const probeAmount = BigNumber.maximum('0.0000001', BigNumber.minimum(
+      new BigNumber(amountIn).dividedBy(1000), 1,
+    ).decimalPlaces(7, BigNumber.ROUND_DOWN)).toFixed(7);
+    const probe = await this.horizonServer
+      .strictSendPaths(toStellarAsset(tokenIn), probeAmount, [toStellarAsset(tokenOut)])
+      .call();
+    const record = (probe.records as unknown as HorizonPathRecord[]).find((candidate) =>
+      candidate.path.length === quotedPath.path.length && candidate.path.every((asset, i) => {
+        const expected = quotedPath.path[i];
+        return asset.asset_type === expected.asset_type &&
+          asset.asset_code === expected.asset_code && asset.asset_issuer === expected.asset_issuer;
+      }),
+    );
+    const spotPrice = new BigNumber(record?.destination_amount ?? 'NaN').dividedBy(probeAmount);
+    if (!spotPrice.isFinite() || !spotPrice.gt(0)) {
+      throw new Error('Cannot estimate SDEX spot price: no valid small-amount quote for this path');
+    }
+    return spotPrice;
   }
 
   /**
